@@ -1,5 +1,7 @@
 package me.jellysquid.mods.lithium.common.world.interests;
 
+import java.util.BitSet;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 public interface RegionBasedStorageSectionExtended<R> {
@@ -20,4 +22,18 @@ public interface RegionBasedStorageSectionExtended<R> {
      * @param chunkZ The z-coordinate of the chunk column
      */
     Iterable<R> getInChunkColumn(int chunkX, int chunkZ);
+
+    /**
+     * Loads the chunk column if necessary.
+     *
+     * @return the indices of the sections that contain an element, must not be modified
+     */
+    BitSet getNonEmptyPOISections(int chunkX, int chunkZ);
+
+    int getSectionYFromIndex(int sectionYIndex);
+
+    /**
+     * @param sectionPos the position of a section in a column that is already loaded
+     */
+    Optional<R> getLoadedElement(long sectionPos);
 }

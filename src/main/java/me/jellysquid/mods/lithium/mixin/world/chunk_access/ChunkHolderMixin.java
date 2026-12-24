@@ -7,6 +7,7 @@ import net.minecraft.world.chunk.Chunk;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -17,7 +18,10 @@ public class ChunkHolderMixin implements ChunkHolderExtended {
     @Final
     private AtomicReferenceArray<CompletableFuture<Either<Chunk, ChunkHolder.Unloaded>>> futuresByStatus;
 
+    @Unique
     private long lastRequestTime;
+    @Unique
+    private int lastRequestLevel = Integer.MAX_VALUE;
 
     @Override
     public CompletableFuture<Either<Chunk, ChunkHolder.Unloaded>> getFutureByStatus(int index) {
@@ -30,10 +34,13 @@ public class ChunkHolderMixin implements ChunkHolderExtended {
     }
 
     @Override
-    public boolean updateLastAccessTime(long time) {
-        long prev = this.lastRequestTime;
-        this.lastRequestTime = time;
+    public boolean updateLastAccessTime(long time, int level) {
+        if (this.lastRequestTime == time && this.lastRequestLevel <= level) {
+            return false;
+        }
 
-        return prev != time;
+        this.lastRequestTime = time;
+        this.lastRequestLevel = level;
+        return true;
     }
 }

@@ -89,22 +89,36 @@ public abstract class SectionedEntityMovementTracker<E extends EntityLike, S> {
             this.sortedSections = new ArrayList<>(size);
             this.sectionVisible = new boolean[size];
 
-            //vanilla iteration order in SectionedEntityCache is xzy
+            //vanilla iteration order in SectionedEntityCache is the order of the packed long with X Z Y as the most to
+            //the least significant bits. X is signed, but Z and Y are treated as unsigned.
             //WorldSectionBox upper coordinates are exclusive
             for (int x = trackedSections.chunkX1(); x < trackedSections.chunkX2(); x++) {
-                for (int z = trackedSections.chunkZ1(); z < trackedSections.chunkZ2(); z++) {
-                    for (int y = trackedSections.chunkY1(); y < trackedSections.chunkY2(); y++) {
-                        EntityTrackingSection<E> section = cache.getTrackingSection(ChunkSectionPos.asLong(x, y, z));
-                        EntityMovementTrackerSection sectionAccess = (EntityMovementTrackerSection) section;
-                        this.sortedSections.add(section);
-                        sectionAccess.addListener(this);
-                    }
+                for (int z = Math.max(trackedSections.chunkZ1(), 0); z < trackedSections.chunkZ2(); z++) {
+                    this.registerColumn(cache, x, z);
+                }
+                for (int z = trackedSections.chunkZ1(); z < Math.min(trackedSections.chunkZ2(), 0); z++) {
+                    this.registerColumn(cache, x, z);
                 }
             }
             this.setChanged(world.getTime());
         }
 
         this.timesRegistered++;
+    }
+
+    private void registerColumn(SectionedEntityCache<E> cache, int x, int z) {
+        WorldSectionBox trackedSections = this.trackedWorldSections;
+        for (int y = Math.max(trackedSections.chunkY1(), 0); y < trackedSections.chunkY2(); y++) {
+            this.registerSection(cache.getTrackingSection(ChunkSectionPos.asLong(x, y, z)));
+        }
+        for (int y = trackedSections.chunkY1(); y < Math.min(trackedSections.chunkY2(), 0); y++) {
+            this.registerSection(cache.getTrackingSection(ChunkSectionPos.asLong(x, y, z)));
+        }
+    }
+
+    private void registerSection(EntityTrackingSection<E> section) {
+        this.sortedSections.add(section);
+        ((EntityMovementTrackerSection) section).addListener(this);
     }
 
     public void unRegister(ServerWorld world) {

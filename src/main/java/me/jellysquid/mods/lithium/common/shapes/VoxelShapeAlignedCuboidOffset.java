@@ -3,11 +3,10 @@ package me.jellysquid.mods.lithium.common.shapes;
 import it.unimi.dsi.fastutil.doubles.DoubleList;
 import me.jellysquid.mods.lithium.common.shapes.lists.OffsetFractionalDoubleList;
 import net.minecraft.util.math.AxisCycleDirection;
-import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.shape.VoxelSet;
-import net.minecraft.util.shape.VoxelShape;
 
 public class VoxelShapeAlignedCuboidOffset extends VoxelShapeAlignedCuboid {
     //keep track on how much the voxelSet was offset. minX,maxX,minY are stored offset already
@@ -17,14 +16,12 @@ public class VoxelShapeAlignedCuboidOffset extends VoxelShapeAlignedCuboid {
     //instead of keeping those variables, equivalent information can probably be recovered from minX, minY, minZ (which are 1/8th of a block aligned), but possibly with additional floating point error
 
     public VoxelShapeAlignedCuboidOffset(VoxelShapeAlignedCuboid originalShape, VoxelSet voxels, double xOffset, double yOffset, double zOffset) {
-        super(voxels, originalShape.xSegments, originalShape.ySegments, originalShape.zSegments,
-                originalShape.minX + xOffset, originalShape.minY + yOffset, originalShape.minZ + zOffset,
-                originalShape.maxX + xOffset, originalShape.maxY + yOffset, originalShape.maxZ + zOffset);
+        super(voxels, originalShape.minX + xOffset, originalShape.minY + yOffset, originalShape.minZ + zOffset, originalShape.maxX + xOffset, originalShape.maxY + yOffset, originalShape.maxZ + zOffset, originalShape.xyzResolution);
 
         if (originalShape instanceof VoxelShapeAlignedCuboidOffset) {
-            this.xOffset = ((VoxelShapeAlignedCuboidOffset) originalShape).xOffset + xOffset;
-            this.yOffset = ((VoxelShapeAlignedCuboidOffset) originalShape).yOffset + yOffset;
-            this.zOffset = ((VoxelShapeAlignedCuboidOffset) originalShape).zOffset + zOffset;
+            this.xOffset = ((VoxelShapeAlignedCuboidOffset) originalShape).xOffset + xOffset; //TODO the float addition here can cause non-vanilla floating point errors
+            this.yOffset = ((VoxelShapeAlignedCuboidOffset) originalShape).yOffset + yOffset; // Float non-associativity technically causes an issue here
+            this.zOffset = ((VoxelShapeAlignedCuboidOffset) originalShape).zOffset + zOffset; // In practice, this is likely not a problem
         } else {
             this.xOffset = xOffset;
             this.yOffset = yOffset;
@@ -33,121 +30,143 @@ public class VoxelShapeAlignedCuboidOffset extends VoxelShapeAlignedCuboid {
     }
 
     @Override
-    public VoxelShape offset(double x, double y, double z) {
-        return new VoxelShapeAlignedCuboidOffset(this, this.voxels, x, y, z);
-    }
-
-    @Override
-    public double calculateMaxDistance(AxisCycleDirection cycleDirection, Box box, double maxDist) {
+    public double calculateMaxDistance(AxisCycleDirection cycleDirection, Box moving, double maxDist) {
         if (Math.abs(maxDist) < EPSILON) {
             return 0.0D;
         }
 
-        double penetration = this.calculatePenetration(cycleDirection, box, maxDist);
+        return switch (cycleDirection) {
+            case NONE ->
+                    limitMovement(maxDist, this.getXSegments(), this.xOffset, moving.minX, moving.maxX, moving.minY, moving.maxY, moving.minZ, moving.maxZ, this.minX, this.maxX, this.minY, this.maxY, this.minZ, this.maxZ);
+            case FORWARD ->
+                    limitMovement(maxDist, this.getZSegments(), this.zOffset, moving.minZ, moving.maxZ, moving.minX, moving.maxX, moving.minY, moving.maxY, this.minZ, this.maxZ, this.minX, this.maxX, this.minY, this.maxY);
+            case BACKWARD ->
+                    limitMovement(maxDist, this.getYSegments(), this.yOffset, moving.minY, moving.maxY, moving.minZ, moving.maxZ, moving.minX, moving.maxX, this.minY, this.maxY, this.minZ, this.maxZ, this.minX, this.maxX);
+        };
+    }
 
-        if ((penetration != maxDist) && this.intersects(cycleDirection, box)) {
-            return penetration;
+    private static double limitMovement(double maxDist, int segmentsA, double offsetA, double bMinA, double bMaxA, double bMinB, double bMaxB, double bMinC, double bMaxC, double sMinA, double sMaxA, double sMinB, double sMaxB, double sMinC, double sMaxC) {
+        double maxMovement = VoxelShapeAlignedCuboidOffset.limitMovement(maxDist, segmentsA, offsetA, sMinA, sMaxA, bMinA, bMaxA);
+        if (maxMovement != maxDist && hasOverlapFIE(sMinB, sMaxB, bMinB, bMaxB) && hasOverlapFIE(sMinC, sMaxC, bMinC, bMaxC)) {
+            return maxMovement;
         }
-
         return maxDist;
     }
 
-    private double calculatePenetration(AxisCycleDirection dir, Box box, double maxDist) {
-        switch (dir) {
-            case NONE:
-                return VoxelShapeAlignedCuboidOffset.calculatePenetration(this.minX, this.maxX, this.xSegments, this.xOffset, box.minX, box.maxX, maxDist);
-            case FORWARD:
-                return VoxelShapeAlignedCuboidOffset.calculatePenetration(this.minZ, this.maxZ, this.zSegments, this.zOffset, box.minZ, box.maxZ, maxDist);
-            case BACKWARD:
-                return VoxelShapeAlignedCuboidOffset.calculatePenetration(this.minY, this.maxY, this.ySegments, this.yOffset, box.minY, box.maxY, maxDist);
-            default:
-                throw new IllegalArgumentException();
-        }
-    }
-
-
     /**
      * Determine how far the movement is possible.
+     * <p>
+     * Assumption: No two walls of the voxelShape are super close to each other, super close could be defined as distance < 1e-5
      */
-    private static double calculatePenetration(double aMin, double aMax, final int segmentsPerUnit, double shapeOffset, double bMin, double bMax, double maxDist) {
-        double gap;
+    private static double limitMovement(double maxDist, int segments, double shapeOffset, double sMin, double sMax, double bMin, double bMax) {
+        double maxMovement;
 
         if (maxDist > 0.0D) {
-            gap = aMin - bMax;
+            maxMovement = sMin - bMax;
 
-            if (gap >= -EPSILON) {
-                //outside the shape/within margin, move up to/back to boundary
-                return Math.min(gap, maxDist);
-            } else {
-                //already far enough inside this shape to not collide with the surface
-                if (segmentsPerUnit == 1) {
-                    //no extra segments to collide with, because only one segment in total
+            if (maxDist < maxMovement) {
+                //outside the shape and still far enough away for no collision at all
+                return maxDist;
+            }
+            double max = bMax - EPSILON; //EPSILON from VoxelShapes#collide
+            //1. FindIndex return value allows iteration
+            //2. newDistance check ("past the wall by more than 1e-7?") - permits the wall to push backwards by up to 1e-7
+            if (!(max < sMin) || maxMovement < -1.0E-7) {
+                //Far enough inside to not collide with outer wall
+                if (segments == 1) {
+                    //Shape has no inner walls
                     return maxDist;
                 }
-                //extra segment walls / hitboxes inside this shape, evenly spaced out in 0..1 + shapeOffset
-                //round to the next segment wall, but with epsilon margin like vanilla
-
-                //using large epsilon and extra check here because +- shapeOffset can cause larger floating point errors
-                int segment = MathHelper.ceil((bMax - LARGE_EPSILON - shapeOffset) * segmentsPerUnit);
-                double wallPos = segment / (double) segmentsPerUnit + shapeOffset;
-                if (wallPos < bMax - EPSILON) {
-                    ++segment;
-                    wallPos = segment / (double) segmentsPerUnit + shapeOffset;
-                }
-                //only use the wall when it is actually inside the shape, and not a border / outside the shape
-                if (wallPos < aMax - LARGE_EPSILON) {
-                    return Math.min(maxDist, wallPos - bMax);
+                int nextWallIndex = findIndex(max, shapeOffset, segments) + 1; // findIndex returns the lower wall, +1 as this is towards positive
+                //The outermost walls (non-inner wall) only have collision if movement direction is towards the shape from the outside
+                double wall = nextWallIndex / (double) segments + shapeOffset;
+                //Only inner walls are double-sided in vanilla
+                boolean isNotBackWall = wall < sMax - LARGE_EPSILON; //Assuming that no two walls are super close to each other
+                if (isNotBackWall) {
+                    double newMaxMovement = wall - bMax;
+                    //1. FindIndex return value already checked, since we called the function
+                    //2. newDistance check ("past the wall by more than 1e-7?") - permits the wall to push backwards by up to 1e-7
+                    if (newMaxMovement < -1.0E-7) {
+                        //Far enough inside to not collide with the inner wall
+                        //Assuming that no two walls are super close to each other
+                        return maxDist;
+                    }
+                    return Math.min(maxDist, newMaxMovement);
                 }
                 return maxDist;
             }
         } else {
-            //whole code again, just negated for the other direction
-            gap = aMax - bMin;
+            maxMovement = sMax - bMin;
 
-            if (gap <= EPSILON) {
-                //outside the shape/within margin, move up to/back to boundary
-                return Math.max(gap, maxDist);
-            } else {
-                //already far enough inside this shape to not collide with the surface
-                if (segmentsPerUnit == 1) {
-                    //no extra segments to collide with, because only one segment in total
+            if (maxDist > maxMovement) {
+                //outside the shape and still far enough away for no collision at all
+                return maxDist;
+            }
+            double min = bMin + EPSILON;
+            //1. FindIndex return value allows iteration. Note this also uses < and not <=, since findIndex includes the boundary in the upper interval
+            //2. newDistance check ("past the wall by more than 1e-7?") - permits the wall to push backwards by up to 1e-7
+            if (min < sMax || maxMovement > 1.0E-7) {
+                if (segments == 1) {
                     return maxDist;
                 }
-                //extra segment walls / hitboxes inside this shape, evenly spaced out in 0..1
-                //round to the next segment wall, but with epsilon margin like vanilla
-
-                //using large epsilon and extra check here because +- shapeOffset can cause larger floating point errors
-                int segment = MathHelper.floor((bMin + LARGE_EPSILON - shapeOffset) * segmentsPerUnit);
-                double wallPos = segment / (double) segmentsPerUnit + shapeOffset;
-                if (wallPos > bMin + EPSILON) {
-                    --segment;
-                    wallPos = segment / (double) segmentsPerUnit + shapeOffset;
-                }
-                //only use the wall when it is actually inside the shape, and not a border / outside the shape
-                if (wallPos > aMin + LARGE_EPSILON) {
-                    return Math.max(maxDist, wallPos - bMin);
+                int nextWallIndex = findIndex(min, shapeOffset, segments); // findIndex returns the lower wall, no +1 here as this is towards negative
+                double wall = nextWallIndex / (double) segments + shapeOffset;
+                boolean isNotBackWall = wall > sMin + LARGE_EPSILON;
+                if (isNotBackWall) {
+                    double newMaxMovement = wall - bMin;
+                    if (newMaxMovement > 1.0E-7) {
+                        return maxDist;
+                    }
+                    return Math.max(maxDist, newMaxMovement);
                 }
                 return maxDist;
             }
         }
+        //allow moving up to the shape but not into it. This also includes going backwards by at most EPSILON.
+        return maxMovement;
     }
 
     @Override
     public DoubleList getPointPositions(Direction.Axis axis) {
-        return new OffsetFractionalDoubleList(axis.choose(this.xSegments, this.ySegments, this.zSegments),
-                axis.choose(this.xOffset, this.yOffset, this.zOffset));
+        return switch (axis) {
+            case X -> new OffsetFractionalDoubleList(this.getXSegments(), this.xOffset);
+            case Y -> new OffsetFractionalDoubleList(this.getYSegments(), this.yOffset);
+            case Z -> new OffsetFractionalDoubleList(this.getZSegments(), this.zOffset);
+        };
     }
 
     @Override
     protected double getPointPosition(Direction.Axis axis, int index) {
-        return axis.choose(this.xOffset, this.yOffset, this.zOffset) +
-                ((double) index / (double) axis.choose(this.xSegments, this.ySegments, this.zSegments));
+        return switch (axis) {
+            case X -> this.xOffset + (double) index / (double) this.getXSegments();
+            case Y -> this.yOffset + (double) index / (double) this.getYSegments();
+            case Z -> this.zOffset + (double) index / (double) this.getZSegments();
+        };
     }
 
     @Override
     protected int getCoordIndex(Direction.Axis axis, double coord) {
-        coord -= axis.choose(this.xOffset, this.yOffset, this.zOffset);
-        int numSegments = axis.choose(this.xSegments, this.ySegments, this.zSegments);
-        return MathHelper.clamp(MathHelper.floor(coord * (double) numSegments), -1, numSegments);
+        return switch (axis) {
+            case X -> findIndex(coord, this.xOffset, this.getXSegments());
+            case Y -> findIndex(coord, this.yOffset, this.getYSegments());
+            case Z -> findIndex(coord, this.zOffset, this.getZSegments());
+        };
+    }
+
+    /**
+     * Implemented like vanilla's {@link net.minecraft.util.shape.ArrayVoxelShape#getCoordIndex(Direction.Axis, double)}
+     */
+    private static int findIndex(double coord, double shapeOffset, int segments) {
+        //Add some epsilon to avoid underestimating the index here.
+        int index = MathHelper.floor((coord - shapeOffset + LARGE_EPSILON) * (double) segments);
+
+        //Perform the vanilla check from the binary search once, since index could be slightly over the boundary due to floating point rounding error (and added some epsilon)
+        double boundary = index / (double) segments + shapeOffset;
+        if (coord < boundary) {
+            index--;
+        }
+        //No need to check underestimated index, since some epsilon was added above to avoid underestimation.
+
+        return MathHelper.clamp(index, -1, segments);
     }
 }

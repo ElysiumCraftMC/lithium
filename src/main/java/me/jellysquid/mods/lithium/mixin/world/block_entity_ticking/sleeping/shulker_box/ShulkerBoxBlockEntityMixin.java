@@ -33,6 +33,7 @@ public class ShulkerBoxBlockEntityMixin implements SleepingBlockEntity {
     @Override
     public void setTickWrapper(WrappedBlockEntityTickInvokerAccessor tickWrapper) {
         this.tickWrapper = tickWrapper;
+        this.setSleepingTicker(null);
     }
 
     @Override

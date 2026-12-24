@@ -6,4 +6,6 @@ public interface StorableItemStack {
     void unregisterFromInventory(LithiumStackList myInventoryList);
 
     void unregisterFromInventory(LithiumStackList stackList, int index);
+
+    boolean isRegisteredToInventory(LithiumStackList stackList, int index);
 }

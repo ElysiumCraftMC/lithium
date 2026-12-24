@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
+import java.util.ArrayList;
 import java.util.Set;
 
 @Mixin(ItemStack.class)
@@ -52,13 +53,21 @@ public abstract class ItemStackMixin implements StorableItemStack {
         }
     }
 
+    @Override
+    public boolean isRegisteredToInventory(LithiumStackList stackList, int index) {
+        if (this.myLocation instanceof Set<?> set) {
+            return set.contains(new RefIntPair<>(stackList, index));
+        }
+        return this.myLocation == stackList && this.mySlot == index;
+    }
+
     @ModifyVariable(method = "setCount(I)V", at = @At("HEAD"))
     public int updateInventory(int count) {
         if (this.myLocation != null && this.count != count) {
             if (this.myLocation instanceof LithiumStackList stackList) {
                 stackList.beforeSlotCountChange(this.mySlot, count);
             } else {
-                this.lithiumUpdateMultipleInventories();
+                this.lithiumUpdateMultipleInventories(count);
             }
         }
         return count;
@@ -96,13 +105,14 @@ public abstract class ItemStackMixin implements StorableItemStack {
         }
     }
 
-    private void lithiumUpdateMultipleInventories() {
+    private void lithiumUpdateMultipleInventories(int newCount) {
         //Handle shadow item technology correctly (Item in multiple inventories at once!)
         if (this.myLocation instanceof Set<?> set) {
             //noinspection unchecked
             Set<RefIntPair<LithiumStackList>> stackLists = (Set<RefIntPair<LithiumStackList>>) set;
-            for (RefIntPair<LithiumStackList> stackListLocationPair : stackLists) {
-                stackListLocationPair.left().beforeSlotCountChange(stackListLocationPair.right(), count);
+            //Iterating a copy, because the stack is unregistered from the inventories when the new count is 0
+            for (RefIntPair<LithiumStackList> stackListLocationPair : new ArrayList<>(stackLists)) {
+                stackListLocationPair.left().beforeSlotCountChange(stackListLocationPair.right(), newCount);
             }
 
         }

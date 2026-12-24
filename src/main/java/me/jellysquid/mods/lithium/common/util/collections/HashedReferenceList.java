@@ -16,7 +16,7 @@ public class HashedReferenceList<T> implements List<T> {
     private final ReferenceArrayList<T> list;
     private final Reference2IntOpenHashMap<T> counter;
 
-    public HashedReferenceList(List<T> list) {
+    public HashedReferenceList(Collection<T> list) {
         this.list = new ReferenceArrayList<>();
         this.list.addAll(list);
 
@@ -53,7 +53,6 @@ public class HashedReferenceList<T> implements List<T> {
         return this.list.toArray();
     }
 
-    @SuppressWarnings("SuspiciousToArrayCall")
     @Override
     public <T1> T1[] toArray(T1 @NotNull [] a) {
         return this.list.toArray(a);
@@ -68,9 +67,11 @@ public class HashedReferenceList<T> implements List<T> {
 
     @Override
     public boolean remove(Object o) {
-        this.trackReferenceRemoved(o);
-
-        return this.list.remove(o);
+        boolean removed = this.list.remove(o);
+        if (removed) {
+            this.trackReferenceRemoved(o);
+        }
+        return removed;
     }
 
     @Override
@@ -95,6 +96,9 @@ public class HashedReferenceList<T> implements List<T> {
 
     @Override
     public boolean addAll(int index, Collection<? extends T> c) {
+        if (index < 0 || index > this.size()) {
+            throw new IndexOutOfBoundsException(index);
+        }
         for (T obj : c) {
             this.trackReferenceAdded(obj);
         }
@@ -104,18 +108,32 @@ public class HashedReferenceList<T> implements List<T> {
 
     @Override
     public boolean removeAll(@NotNull Collection<?> c) {
+        if (c == this) {
+            boolean wasEmpty = this.isEmpty();
+            this.clear();
+            return !wasEmpty;
+        }
         if (this.size() >= 2 && c.size() > 4 && c instanceof List) {
             //HashReferenceList uses reference equality, so using ReferenceOpenHashSet is fine
             c = new ReferenceOpenHashSet<>(c);
         }
-        this.counter.keySet().removeAll(c);
-        return this.list.removeAll(c);
+        try {
+            return this.list.removeAll(c);
+        } finally {
+            this.rebuildCounter();
+        }
     }
 
     @Override
     public boolean retainAll(@NotNull Collection<?> c) {
-        this.counter.keySet().retainAll(c);
-        return this.list.retainAll(c);
+        if (c == this) {
+            return false;
+        }
+        try {
+            return this.list.retainAll(c);
+        } finally {
+            this.rebuildCounter();
+        }
     }
 
     @Override
@@ -134,10 +152,7 @@ public class HashedReferenceList<T> implements List<T> {
         T prev = this.list.set(index, element);
 
         if (prev != element) {
-            if (prev != null) {
-                this.trackReferenceRemoved(prev);
-            }
-
+            this.trackReferenceRemoved(prev);
             this.trackReferenceAdded(element);
         }
 
@@ -146,18 +161,15 @@ public class HashedReferenceList<T> implements List<T> {
 
     @Override
     public void add(int index, T element) {
-        this.trackReferenceAdded(element);
-
         this.list.add(index, element);
+        this.trackReferenceAdded(element);
     }
 
     @Override
     public T remove(int index) {
         T prev = this.list.remove(index);
 
-        if (prev != null) {
-            this.trackReferenceRemoved(prev);
-        }
+        this.trackReferenceRemoved(prev);
 
         return prev;
     }
@@ -181,6 +193,7 @@ public class HashedReferenceList<T> implements List<T> {
     public ListIterator<T> listIterator(int index) {
         return new ListIterator<>() {
             private final ListIterator<T> inner = HashedReferenceList.this.list.listIterator(index);
+            private T lastReturned;
 
             @Override
             public boolean hasNext() {
@@ -189,7 +202,7 @@ public class HashedReferenceList<T> implements List<T> {
 
             @Override
             public T next() {
-                return this.inner.next();
+                return this.lastReturned = this.inner.next();
             }
 
             @Override
@@ -199,7 +212,7 @@ public class HashedReferenceList<T> implements List<T> {
 
             @Override
             public T previous() {
-                return this.inner.previous();
+                return this.lastReturned = this.inner.previous();
             }
 
             @Override
@@ -214,54 +227,85 @@ public class HashedReferenceList<T> implements List<T> {
 
             @Override
             public void remove() {
-                int last = this.previousIndex();
-
-                if (last == -1) {
-                    throw new NoSuchElementException();
-                }
-
-                T prev = HashedReferenceList.this.get(last);
-
-                if (prev != null) {
-                    HashedReferenceList.this.trackReferenceRemoved(prev);
-                }
-
                 this.inner.remove();
+                HashedReferenceList.this.trackReferenceRemoved(this.lastReturned);
+                this.lastReturned = null;
             }
 
             @Override
             public void set(T t) {
-                int last = this.previousIndex();
-
-                if (last == -1) {
-                    throw new NoSuchElementException();
-                }
-
-                T prev = HashedReferenceList.this.get(last);
-
+                T prev = this.lastReturned;
+                this.inner.set(t);
                 if (prev != t) {
-                    if (prev != null) {
-                        HashedReferenceList.this.trackReferenceRemoved(prev);
-                    }
-
+                    HashedReferenceList.this.trackReferenceRemoved(prev);
                     HashedReferenceList.this.trackReferenceAdded(t);
                 }
-
-                this.inner.remove();
+                this.lastReturned = t;
             }
 
             @Override
             public void add(T t) {
-                HashedReferenceList.this.trackReferenceAdded(t);
-
                 this.inner.add(t);
+                HashedReferenceList.this.trackReferenceAdded(t);
+                this.lastReturned = null;
             }
         };
     }
 
     @Override
     public List<T> subList(int fromIndex, int toIndex) {
-        return this.list.subList(fromIndex, toIndex);
+        List<T> subList = this.list.subList(fromIndex, toIndex);
+        return new AbstractList<>() {
+            @Override
+            public T get(int index) {
+                return subList.get(index);
+            }
+
+            @Override
+            public int size() {
+                return subList.size();
+            }
+
+            @Override
+            public T set(int index, T element) {
+                T previous = subList.set(index, element);
+                if (previous != element) {
+                    HashedReferenceList.this.trackReferenceRemoved(previous);
+                    HashedReferenceList.this.trackReferenceAdded(element);
+                }
+                return previous;
+            }
+
+            @Override
+            public void add(int index, T element) {
+                subList.add(index, element);
+                HashedReferenceList.this.trackReferenceAdded(element);
+            }
+
+            @Override
+            public T remove(int index) {
+                T removed = subList.remove(index);
+                HashedReferenceList.this.trackReferenceRemoved(removed);
+                return removed;
+            }
+        };
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        return obj == this || this.list.equals(obj instanceof HashedReferenceList<?> other ? other.list : obj);
+    }
+
+    @Override
+    public int hashCode() {
+        return this.list.hashCode();
+    }
+
+    private void rebuildCounter() {
+        this.counter.clear();
+        for (T obj : this.list) {
+            this.counter.addTo(obj, 1);
+        }
     }
 
     private void trackReferenceAdded(T t) {

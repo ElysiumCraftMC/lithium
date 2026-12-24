@@ -1,24 +1,16 @@
 package me.jellysquid.mods.lithium.common.util;
 
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.chunk.ChunkSection;
+import net.minecraft.util.math.ChunkSectionPos;
 
 public class Distances {
 
-    public static double getMinChunkToBlockDistanceL2Sq(BlockPos origin, int chunkX, int chunkZ) {
-        int chunkMinX = ChunkSection.blockCoordFromChunkCoord(chunkX);
-        int chunkMinZ = ChunkSection.blockCoordFromChunkCoord(chunkZ);
-
-        int xDistance = origin.getX() - chunkMinX;
-        if (xDistance > 0) {
-            xDistance = Math.max(0, xDistance - 15);
-        }
-        int zDistance = origin.getZ() - chunkMinZ;
-        if (zDistance > 0) {
-            zDistance = Math.max(0, zDistance - 15);
-        }
-
-        return xDistance * xDistance + zDistance * zDistance;
+    /**
+     * @return the distance between a block and the closest block of a chunk section along one axis
+     */
+    public static int getDistanceToSection(int blockCoord, int sectionCoord) {
+        int minBlockCoord = ChunkSectionPos.getBlockCoord(sectionCoord);
+        return Math.max(0, Math.max(minBlockCoord - blockCoord, blockCoord - (minBlockCoord + 15)));
     }
 
     public static boolean isWithinSquareRadius(BlockPos origin, int radius, BlockPos pos) {

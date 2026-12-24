@@ -7,6 +7,7 @@ import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.block.entity.BlockEntityType;
+import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.BlockEntityTickInvoker;
@@ -75,6 +76,14 @@ public abstract class AbstractFurnaceBlockEntityMixin extends BlockEntity implem
     @Intrinsic
     public void markDirty() {
         super.markDirty();
+    }
+
+    /**
+     * Vanilla only calls markDirty when modifying the input slot, e.g. the /item command does not call it for the fuel slot.
+     */
+    @Inject(method = "setStack(ILnet/minecraft/item/ItemStack;)V", at = @At("RETURN"))
+    private void wakeOnSetStack(int slot, ItemStack stack, CallbackInfo ci) {
+        this.wakeOnMarkDirty(ci);
     }
 
     @SuppressWarnings({"MixinAnnotationTarget", "UnresolvedMixinReference"})

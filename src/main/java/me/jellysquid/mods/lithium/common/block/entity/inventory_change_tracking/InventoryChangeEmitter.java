@@ -18,7 +18,7 @@ public interface InventoryChangeEmitter {
 
     void emitFirstComparatorAdded();
 
-    void forwardContentChangeOnce(InventoryChangeListener inventoryChangeListener, LithiumStackList stackList, InventoryChangeTracker thisTracker);
+    void forwardContentChangeOnce(InventoryChangeListener inventoryChangeListener, LithiumStackList stackList);
 
     void forwardMajorInventoryChanges(InventoryChangeListener inventoryChangeListener);
 

@@ -1,11 +1,13 @@
 package me.jellysquid.mods.lithium.common.hopper;
 
+import me.jellysquid.mods.lithium.api.inventory.LithiumInventory;
 import me.jellysquid.mods.lithium.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
 import me.jellysquid.mods.lithium.mixin.block.hopper.DoubleInventoryAccessor;
 import net.minecraft.inventory.DoubleInventory;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Class to allow DoubleInventory to have LithiumStackList optimizations.
@@ -26,13 +28,15 @@ public class LithiumDoubleStackList extends LithiumStackList {
         this.doubleInventory = doubleInventory;
     }
 
-    public static LithiumDoubleStackList getOrCreate(LithiumDoubleInventory doubleInventory, LithiumStackList first, LithiumStackList second, int maxCountPerStack) {
+    public static LithiumDoubleStackList getOrCreate(LithiumInventory firstInventory, LithiumInventory secondInventory, LithiumStackList first, LithiumStackList second) {
         LithiumDoubleStackList parentStackList = first.parent;
         if (parentStackList == null || parentStackList != second.parent || parentStackList.first != first || parentStackList.second != second) {
             if (parentStackList != null) {
                 parentStackList.doubleInventory.emitRemoved();
             }
-            parentStackList = new LithiumDoubleStackList(doubleInventory, first, second, maxCountPerStack);
+            LithiumDoubleInventory doubleInventory = new LithiumDoubleInventory(firstInventory, secondInventory);
+            parentStackList = new LithiumDoubleStackList(doubleInventory, first, second, doubleInventory.getMaxCountPerStack());
+            doubleInventory.setDoubleStackList(parentStackList);
             first.parent = parentStackList;
             second.parent = parentStackList;
         }
@@ -108,19 +112,54 @@ public class LithiumDoubleStackList extends LithiumStackList {
         this.second.clearSignalStrengthOverride();
     }
 
-    /**
-     * @param masterStackList the stacklist of the inventory that comparators read from (double inventory for double chests)
-     * @param inventory the blockentity / inventory that this stacklist is inside
-     */
-    public void runComparatorUpdatePatternOnFailedExtract(LithiumStackList masterStackList, Inventory inventory) {
-        if (inventory instanceof DoubleInventory) {
-            this.first.runComparatorUpdatePatternOnFailedExtract(
-                    this, ((DoubleInventoryAccessor)inventory).getFirst()
-            );
-            this.second.runComparatorUpdatePatternOnFailedExtract(
-                    this, ((DoubleInventoryAccessor)inventory).getSecond()
-            );
+    @Override
+    public void runComparatorUpdatePatternOnFailedExtract(Inventory thisInventory, @Nullable LithiumDoubleStackList parentStackList, @Nullable DoubleInventory parentInventory, int slotOffset) {
+        if (thisInventory instanceof DoubleInventory thisDoubleInventory) {
+            this.first.runComparatorUpdatePatternOnFailedExtract(((DoubleInventoryAccessor) thisInventory).getFirst(), this, thisDoubleInventory, slotOffset);
+            this.second.runComparatorUpdatePatternOnFailedExtract(((DoubleInventoryAccessor) thisInventory).getSecond(), this, thisDoubleInventory, slotOffset + this.first.size());
         }
+    }
+
+    @Override
+    public boolean maybeSendsComparatorUpdatesOnFailedExtract() {
+        return this.first.maybeSendsComparatorUpdatesOnFailedExtract() || this.second.maybeSendsComparatorUpdatesOnFailedExtract();
+    }
+
+    @Override
+    public int getOccupiedSlots() {
+        return this.first.getOccupiedSlots() + this.second.getOccupiedSlots();
+    }
+
+    @Override
+    public boolean isFull() {
+        return this.first.isFull() && this.second.isFull();
+    }
+
+    @Override
+    public boolean isFullExact() {
+        return this.first.isFullExact() && this.second.isFullExact();
+    }
+
+    @Override
+    public void changedInteractionConditions() {
+        this.first.changedInteractionConditions();
+        this.second.changedInteractionConditions();
+    }
+
+    @Override
+    public void beforeSlotCountChange(int slot, int newCount) {
+        throw new UnsupportedOperationException("Call beforeSlotCountChange(int slot, int newCount) on the inventory half only!");
+    }
+
+    @Override
+    public void rollbackModCount(int amount, int slot) {
+        if (slot >= this.first.size()) {
+            this.second.rollbackModCount(amount, slot - this.first.size());
+        } else {
+            this.first.rollbackModCount(amount, slot);
+        }
+        //Mod counts that were used since the change will be reused for different inventory contents
+        this.cachedSignalStrength = -1;
     }
 
     @NotNull
@@ -134,11 +173,12 @@ public class LithiumDoubleStackList extends LithiumStackList {
         return this.first.size() + this.second.size();
     }
 
+    @Override
     public void setInventoryModificationCallback(@NotNull InventoryChangeTracker inventoryModificationCallback) {
-        this.first.setInventoryModificationCallback(inventoryModificationCallback);
-        this.second.setInventoryModificationCallback(inventoryModificationCallback);
+        throw new UnsupportedOperationException("Call setInventoryModificationCallback() on the inventory halves only!");
     }
 
+    @Override
     public void removeInventoryModificationCallback(@NotNull InventoryChangeTracker inventoryModificationCallback) {
         this.first.removeInventoryModificationCallback(inventoryModificationCallback);
         this.second.removeInventoryModificationCallback(inventoryModificationCallback);

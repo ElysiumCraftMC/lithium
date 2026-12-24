@@ -1,11 +1,13 @@
 package me.jellysquid.mods.lithium.common.world.chunk;
 
-import com.google.common.collect.ImmutableList;
 import it.unimi.dsi.fastutil.HashCommon;
-import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.network.PacketByteBuf;
 import net.minecraft.util.collection.IndexedIterable;
+import net.minecraft.util.crash.CrashException;
+import net.minecraft.util.crash.CrashReport;
+import net.minecraft.util.crash.CrashReportSection;
+import net.minecraft.world.chunk.EntryMissingException;
 import net.minecraft.world.chunk.Palette;
 import net.minecraft.world.chunk.PaletteResizeListener;
 
@@ -26,11 +28,11 @@ public class LithiumHashPalette<T> implements Palette<T> {
     private final PaletteResizeListener<T> resizeHandler;
     private final int indexBits;
 
-    private final Reference2IntMap<T> table;
+    private final Reference2IntOpenHashMap<T> table;
     private T[] entries;
     private int size = 0;
 
-    public LithiumHashPalette(IndexedIterable<T> idList, PaletteResizeListener<T> resizeHandler, int indexBits, T[] entries, Reference2IntMap<T> table, int size) {
+    private LithiumHashPalette(IndexedIterable<T> idList, PaletteResizeListener<T> resizeHandler, int indexBits, T[] entries, Reference2IntOpenHashMap<T> table, int size) {
         this.idList = idList;
         this.resizeHandler = resizeHandler;
         this.indexBits = indexBits;
@@ -119,11 +121,39 @@ public class LithiumHashPalette<T> implements Palette<T> {
     public T get(int id) {
         T[] entries = this.entries;
 
+        T entry = null;
         if (id >= 0 && id < entries.length) {
-            return entries[id];
+            entry = entries[id];
         }
 
-        return null;
+        return entry != null ? entry : this.recoverMissingPaletteEntryOrCrash(id);
+    }
+
+    private T recoverMissingPaletteEntryOrCrash(int id) {
+        // Try to reduce the number of crashes which are caused by an unknown data race
+        // by retrying after a short sleep. This is only a semi-correct last resort before crashing!
+        try {
+            Thread.sleep(1);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
+        T[] entries = this.entries;
+        T entry = null;
+        if (id >= 0 && id < entries.length) {
+            entry = entries[id];
+        }
+
+        if (entry != null) {
+            return entry;
+        }
+
+        CrashReport crashReport = CrashReport.create(new EntryMissingException(id), "[Lithium] Getting Palette Entry");
+        CrashReportSection crashReportSection = crashReport.addElement("Chunk section");
+        crashReportSection.add("IndexBits", this.indexBits);
+        crashReportSection.add("Entries", entries.length + " Elements: " + Arrays.toString(entries));
+        crashReportSection.add("Table", this.table.size() + " Elements: " + this.table);
+        throw new CrashException(crashReport);
     }
 
     @Override
@@ -133,7 +163,7 @@ public class LithiumHashPalette<T> implements Palette<T> {
         int entryCount = buf.readVarInt();
 
         for (int i = 0; i < entryCount; ++i) {
-            this.addEntry(this.idList.get(buf.readVarInt()));
+            this.addEntry(this.idList.getOrThrow(buf.readVarInt()));
         }
     }
 
@@ -165,7 +195,7 @@ public class LithiumHashPalette<T> implements Palette<T> {
 
     @Override
     public Palette<T> copy() {
-        return new LithiumHashPalette<>(this.idList, this.resizeHandler, this.indexBits, this.entries.clone(), new Reference2IntOpenHashMap<>(this.table), this.size);
+        return new LithiumHashPalette<>(this.idList, this.resizeHandler, this.indexBits, this.entries.clone(), this.table.clone(), this.size);
     }
 
     private void clear() {
@@ -175,13 +205,7 @@ public class LithiumHashPalette<T> implements Palette<T> {
     }
 
     public List<T> getElements() {
-        ImmutableList.Builder<T> builder = new ImmutableList.Builder<>();
-        for (T entry : this.entries) {
-            if (entry != null) {
-                builder.add(entry);
-            }
-        }
-        return builder.build();
+        return Arrays.asList(Arrays.copyOf(this.entries, this.size));
     }
 
     public static <A> Palette<A> create(int bits, IndexedIterable<A> idList, PaletteResizeListener<A> listener, List<A> list) {

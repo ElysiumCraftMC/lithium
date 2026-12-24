@@ -43,7 +43,7 @@ public abstract class PathNodeCache {
         }
 
         if (BlockStateFlags.ENABLED) {
-            return !((BlockCountingSection) section).anyMatch(BlockStateFlags.PATH_NOT_OPEN, true);
+            return !((BlockCountingSection) section).mayContainAny(BlockStateFlags.PATH_NOT_OPEN);
         }
         return !isChunkSectionDangerousNeighbor(section);
     }
@@ -113,9 +113,9 @@ public abstract class PathNodeCache {
 
                     PathNodeType neighborType = PathNodeCache.getNeighborPathNodeType(state);
 
-                    if (neighborType == null) { //Here null means that no path node type is cached (uninitalized or dynamic)
+                    if (neighborType == null) { //Here null means that no path node type is cached (uninitialized or dynamic)
                         //Passing null as previous node type to the method signals to other lithium mixins that we only want the neighbor behavior of this block and not its neighbors
-                        neighborType = LandPathNodeMaker.getNodeTypeFromNeighbors(world, pos, null);
+                        neighborType = LandPathNodeMaker.getNodeTypeFromNeighbors(world, pos.set(adjX, adjY, adjZ), null);
                         //Here null means that the path node type is not changed by the block!
                         if (neighborType == null) {
                             neighborType = PathNodeType.OPEN;

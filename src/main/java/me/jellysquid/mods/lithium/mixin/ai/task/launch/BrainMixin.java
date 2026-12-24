@@ -3,6 +3,7 @@ package me.jellysquid.mods.lithium.mixin.ai.task.launch;
 import com.google.common.collect.ImmutableList;
 import com.mojang.datafixers.util.Pair;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import me.jellysquid.mods.lithium.common.ai.ActivityTasks;
 import me.jellysquid.mods.lithium.common.util.collections.MaskedList;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.brain.Activity;
@@ -16,6 +17,7 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
@@ -36,40 +38,31 @@ public class BrainMixin<E extends LivingEntity> {
     @Final
     private Set<Activity> possibleActivities;
 
-    private ArrayList<Task<? super E>> possibleTasks;
+    @Unique
+    private ArrayList<ActivityTasks<E>> tasksInOrder;
+    @Unique
     private MaskedList<Task<? super E>> runningTasks;
 
     private void onTasksChanged() {
         this.runningTasks = null;
-        this.onPossibleActivitiesChanged();
+        this.tasksInOrder = null;
     }
 
-    private void onPossibleActivitiesChanged() {
-        this.possibleTasks = null;
-    }
-
-    private void initPossibleTasks() {
-        this.possibleTasks = new ArrayList<>();
+    private void initTasksInOrder() {
+        this.tasksInOrder = new ArrayList<>();
         for (Map<Activity, Set<Task<? super E>>> map : this.tasks.values()) {
             for (Map.Entry<Activity, Set<Task<? super E>>> entry : map.entrySet()) {
                 Activity activity = entry.getKey();
-                if (!this.possibleActivities.contains(activity)) {
-                    continue;
-                }
-                Set<Task<? super E>> set = entry.getValue();
-                for (Task<? super E> task : set) {
-                    //noinspection UseBulkOperation
-                    this.possibleTasks.add(task);
-                }
+                this.tasksInOrder.add(new ActivityTasks<>(activity, entry.getValue(), this.possibleActivities.contains(activity)));
             }
         }
     }
 
-    private ArrayList<Task<? super E>> getPossibleTasks() {
-        if (this.possibleTasks == null) {
-            this.initPossibleTasks();
+    private ArrayList<ActivityTasks<E>> getTasksInOrder() {
+        if (this.tasksInOrder == null) {
+            this.initTasksInOrder();
         }
-        return this.possibleTasks;
+        return this.tasksInOrder;
     }
 
     private MaskedList<Task<? super E>> getCurrentlyRunningTasks() {
@@ -99,9 +92,15 @@ public class BrainMixin<E extends LivingEntity> {
     @Overwrite
     private void startTasks(ServerWorld world, E entity) {
         long startTime = world.getTime();
-        for (Task<? super E> task : this.getPossibleTasks()) {
-            if (task.getStatus() == Task.Status.STOPPED) {
-                task.tryStarting(world, entity, startTime);
+        //Starting a task can change the possible activities. Like in vanilla, this affects all following activity task sets.
+        for (ActivityTasks<E> activityTasks : this.getTasksInOrder()) {
+            if (!activityTasks.isPossible) {
+                continue;
+            }
+            for (Task<? super E> task : activityTasks.tasks) {
+                if (task.getStatus() == Task.Status.STOPPED) {
+                    task.tryStarting(world, entity, startTime);
+                }
             }
         }
     }
@@ -151,7 +150,11 @@ public class BrainMixin<E extends LivingEntity> {
             )
     )
     private void onPossibleActivitiesChanged(Activity except, CallbackInfo ci) {
-        this.onPossibleActivitiesChanged();
+        if (this.tasksInOrder != null) {
+            for (ActivityTasks<E> activityTasks : this.tasksInOrder) {
+                activityTasks.isPossible = this.possibleActivities.contains(activityTasks.activity);
+            }
+        }
     }
 
 

@@ -11,4 +11,9 @@ public interface NavigatingEntity {
 
     void updateNavigationRegistration();
 
+    /**
+     * Ensures the registered navigation is active if it has a path.
+     */
+    void refreshNavigationActivity();
+
 }

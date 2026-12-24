@@ -15,6 +15,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyConstant;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -36,6 +37,13 @@ public class EntityShapeContextMixin {
     @Final
     @Nullable
     private Entity entity;
+
+    @Mutable
+    @Shadow
+    @Final
+    private boolean descending;
+
+    private boolean isDescendingUninitialized;
 
     /**
      * Mixin the instanceof to always return false to avoid the expensive inventory access.
@@ -68,6 +76,23 @@ public class EntityShapeContextMixin {
     private void initFields(Entity entity, CallbackInfo ci) {
         this.heldItem = null;
         this.walkOnFluidPredicate = null;
+        this.isDescendingUninitialized = true;
+    }
+
+    @Redirect(
+            method = "<init>(Lnet/minecraft/entity/Entity;)V",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/entity/Entity;isDescending()Z")
+    )
+    private static boolean skipIsDescending(Entity entity) {
+        return false;
+    }
+
+    @Inject(method = "isDescending()Z", at = @At("HEAD"))
+    private void initIsDescending(CallbackInfoReturnable<Boolean> cir) {
+        if (this.isDescendingUninitialized) {
+            this.isDescendingUninitialized = false;
+            this.descending = this.entity != null && this.entity.isDescending();
+        }
     }
 
     @Inject(

@@ -9,16 +9,20 @@ import me.jellysquid.mods.lithium.mixin.chunk.entity_class_groups.EntityTracking
 import me.jellysquid.mods.lithium.mixin.chunk.entity_class_groups.ServerEntityManagerAccessor;
 import me.jellysquid.mods.lithium.mixin.chunk.entity_class_groups.ServerWorldAccessor;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.boss.dragon.EnderDragonEntity;
+import net.minecraft.entity.boss.dragon.EnderDragonPart;
 import net.minecraft.util.collection.TypeFilterableList;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.world.EntityView;
 import net.minecraft.world.World;
+import net.minecraft.world.chunk.WorldChunk;
 import net.minecraft.world.entity.SectionedEntityCache;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.Predicate;
 
 public class WorldHelper {
     public static final boolean CUSTOM_TYPE_FILTERABLE_LIST_DISABLED = !ClassGroupFilterableList.class.isAssignableFrom(TypeFilterableList.class);
@@ -37,7 +41,8 @@ public class WorldHelper {
      * @return iterator of entities with collision boxes
      */
     public static List<Entity> getEntitiesForCollision(EntityView entityView, Box box, Entity collidingEntity) {
-        if (!CUSTOM_TYPE_FILTERABLE_LIST_DISABLED && entityView instanceof World world && (collidingEntity == null || !EntityClassGroup.MINECART_BOAT_LIKE_COLLISION.contains(collidingEntity.getClass()))) {
+        if (!CUSTOM_TYPE_FILTERABLE_LIST_DISABLED && !EntityClassGroup.NoDragonClassGroup.DRAGON_HAS_BOAT_SHULKER_LIKE_COLLISION &&
+                entityView instanceof World world && (collidingEntity == null || !EntityClassGroup.MINECART_BOAT_LIKE_COLLISION.contains(collidingEntity.getClass()))) {
             SectionedEntityCache<Entity> cache = getEntityCacheOrNull(world);
             if (cache != null) {
                 world.getProfiler().visit("getEntities");
@@ -45,7 +50,7 @@ public class WorldHelper {
             }
         }
         //use vanilla code in case the shortcut is not applicable
-        // due to the reference entity implementing special collision or the mixin being disabled in the config
+        // due to the reference entity or ender dragons implementing special collision or the mixin being disabled in the config
         return entityView.getOtherEntities(collidingEntity, box);
     }
 
@@ -80,10 +85,48 @@ public class WorldHelper {
         return entities;
     }
 
+    /**
+     * [VanillaCopy] {@link World#getOtherEntities(Entity, Box, Predicate)}
+     * Only tests the entities of the class group, and the parts of ender dragons.
+     */
+    public static List<Entity> getEntitiesOfClassGroupAndDragonParts(SectionedEntityCache<Entity> cache, Entity except, EntityClassGroup entityClassGroup, Box box, Predicate<? super Entity> predicate) {
+        ArrayList<Entity> entities = new ArrayList<>();
+        cache.forEachInBox(box, section -> {
+            //noinspection unchecked
+            TypeFilterableList<Entity> allEntities = ((EntityTrackingSectionAccessor<Entity>) section).getCollection();
+            //noinspection unchecked
+            for (Entity entity : ((ClassGroupFilterableList<Entity>) allEntities).getAllOfGroupType(entityClassGroup)) {
+                if (entity.getBoundingBox().intersects(box) && entity != except) {
+                    if (predicate.test(entity)) {
+                        entities.add(entity);
+                    }
+                    if (entity instanceof EnderDragonEntity dragon) {
+                        for (EnderDragonPart part : dragon.getBodyParts()) {
+                            if (predicate.test(part)) {
+                                entities.add(part);
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        return entities;
+    }
+
     public static List<Entity> getPushableEntities(World world, SectionedEntityCache<Entity> cache, Entity except, Box box, EntityPushablePredicate<? super Entity> entityPushablePredicate) {
         ArrayList<Entity> entities = new ArrayList<>();
         cache.forEachInBox(box, section -> ((ClimbingMobCachingSection) section).collectPushableEntities(world, except, box, entityPushablePredicate, entities));
         return entities;
+    }
+
+    /**
+     * In contrast to {@link World#getChunk(int, int, net.minecraft.world.chunk.ChunkStatus, boolean)} without creating
+     * the chunk, this never waits for a chunk that is still being loaded.
+     *
+     * @return the chunk, or null if it is not fully loaded yet or when called from another thread
+     */
+    public static WorldChunk getLoadedChunk(World world, int chunkX, int chunkZ) {
+        return world.getChunkManager().getWorldChunk(chunkX, chunkZ);
     }
 
     public static boolean areNeighborsWithinSameChunk(BlockPos pos) {

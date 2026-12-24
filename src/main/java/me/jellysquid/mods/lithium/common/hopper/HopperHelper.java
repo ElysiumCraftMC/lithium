@@ -97,33 +97,61 @@ public class HopperHelper {
         return false;
     }
 
-    private static int calculateReducedSignalStrength(float contentWeight, int inventorySize, int inventoryMaxCountPerStack, int numOccupiedSlots, int itemStackCount, int itemStackMaxCount) {
-        //contentWeight adaption can include rounding error for non power of 2 max stack sizes, which do not exist in vanilla anyways
-        int maxStackSize = Math.min(inventoryMaxCountPerStack, itemStackMaxCount);
-        int newNumOccupiedSlots = numOccupiedSlots - (itemStackCount == 1 ? 1 : 0);
-        float newContentWeight = contentWeight - (1f / (float) maxStackSize);
-        newContentWeight /= (float) inventorySize;
-        return MathHelper.floor(newContentWeight * 14.0F) + (newNumOccupiedSlots > 0 ? 1 : 0);
+    /**
+     * Calculates the signal strength of the inventory like vanilla, but with one item less in the given slot.
+     */
+    private static int calculateReducedSignalStrength(LithiumStackList stackList, int maxCountPerStack, float contentWeight, int numOccupiedSlots, int reducedSlot) {
+        int inventorySize = stackList.size();
+        ItemStack reducedStack = stackList.get(reducedSlot);
+        int occupiedSignalStrength = numOccupiedSlots - (reducedStack.getCount() == 1 ? 1 : 0) > 0 ? 1 : 0;
+
+        float approximateStrength = (contentWeight - 1f / (float) Math.min(maxCountPerStack, reducedStack.getMaxCount())) / (float) inventorySize * 14.0F;
+        if (Math.abs(approximateStrength - Math.round(approximateStrength)) > 1e-3F) {
+            return MathHelper.floor(approximateStrength) + occupiedSignalStrength;
+        }
+
+        //The rounding errors matter when the strength is close to an integer. Therefore, sum up all slots in vanilla order.
+        float exactWeight = 0f;
+        for (int slot = 0; slot < inventorySize; ++slot) {
+            ItemStack itemStack = stackList.get(slot);
+            int count = itemStack.getCount() - (slot == reducedSlot ? 1 : 0);
+            if (!itemStack.isEmpty() && count > 0) {
+                exactWeight += (float) count / (float) Math.min(maxCountPerStack, itemStack.getMaxCount());
+            }
+        }
+        exactWeight /= (float) inventorySize;
+        return MathHelper.floor(exactWeight * 14.0F) + occupiedSignalStrength;
     }
 
-    public static ComparatorUpdatePattern determineComparatorUpdatePattern(Inventory from, LithiumStackList fromStackList) {
+    /**
+     * @param from            the inventory whose failed extraction attempts send the comparator updates
+     * @param fromStackList   the stack list of the inventory
+     * @param parentInventory the double inventory which contains the inventory, or null
+     * @param parentStackList the stack list of the double inventory, or null
+     * @param slotOffset      the index of the first slot of the inventory in the double inventory
+     */
+    public static ComparatorUpdatePattern determineComparatorUpdatePattern(Inventory from, LithiumStackList fromStackList, @Nullable DoubleInventory parentInventory, @Nullable LithiumDoubleStackList parentStackList, int slotOffset) {
         if ((from instanceof HopperBlockEntity) || !(from instanceof LootableContainerBlockEntity)) {
             return ComparatorUpdatePattern.NO_UPDATE;
         }
+
+        //Comparators measure the whole double inventory
+        LithiumStackList measuredStackList = parentStackList != null ? parentStackList : fromStackList;
+        int maxCountPerStack = parentInventory != null ? parentInventory.getMaxCountPerStack() : from.getMaxCountPerStack();
+
         //calculate the signal strength of the inventory, but also keep the content weight variable
         float contentWeight = 0f;
         int numOccupiedSlots = 0;
 
-        for (int j = 0; j < from.size(); ++j) {
-            ItemStack itemStack = from.getStack(j);
+        for (int j = 0; j < measuredStackList.size(); ++j) {
+            ItemStack itemStack = measuredStackList.get(j);
             if (!itemStack.isEmpty()) {
-                int maxStackSize = Math.min(from.getMaxCountPerStack(), itemStack.getMaxCount());
-                contentWeight += itemStack.getCount() / (float) maxStackSize;
+                contentWeight += itemStack.getCount() / (float) Math.min(maxCountPerStack, itemStack.getMaxCount());
                 ++numOccupiedSlots;
             }
         }
         float f = contentWeight;
-        f /= (float)from.size();
+        f /= (float) measuredStackList.size();
         int originalSignalStrength = MathHelper.floor(f * 14.0F) + (numOccupiedSlots > 0 ? 1 : 0);
 
 
@@ -136,7 +164,7 @@ public class HopperHelper {
             int fromSlot = availableSlots != null ? availableSlots[i] : i;
             ItemStack itemStack = fromStackList.get(fromSlot);
             if (!itemStack.isEmpty() && (sidedInventory == null || sidedInventory.canExtract(fromSlot, itemStack, Direction.DOWN))) {
-                int newSignalStrength = calculateReducedSignalStrength(contentWeight, from.size(), from.getMaxCountPerStack(), numOccupiedSlots, itemStack.getCount(), itemStack.getMaxCount());
+                int newSignalStrength = calculateReducedSignalStrength(measuredStackList, maxCountPerStack, contentWeight, numOccupiedSlots, slotOffset + fromSlot);
                 if (newSignalStrength != originalSignalStrength) {
                     updatePattern = updatePattern.thenDecrementUpdateIncrementUpdate();
                 } else {

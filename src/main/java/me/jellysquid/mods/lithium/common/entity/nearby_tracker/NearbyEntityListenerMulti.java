@@ -2,6 +2,10 @@ package me.jellysquid.mods.lithium.common.entity.nearby_tracker;
 
 import me.jellysquid.mods.lithium.common.util.tuples.Range6Int;
 import net.minecraft.entity.Entity;
+import net.minecraft.util.math.ChunkSectionPos;
+import net.minecraft.world.entity.EntityLike;
+import net.minecraft.world.entity.SectionedEntityCache;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -14,15 +18,41 @@ public class NearbyEntityListenerMulti implements NearbyEntityListener {
     private final List<NearbyEntityListener> listeners = new ArrayList<>(4);
     private Range6Int range = null;
 
+    //The registration state, null when not registered to any entity sections
+    private SectionedEntityCache<? extends EntityLike> entityCache;
+    private ChunkSectionPos centerPos;
+
+    /**
+     * Can be called after the entity was added to the world, e.g. when mods add AI goals later.
+     */
     public void addListener(NearbyEntityListener listener) {
-        if (this.range != null) {
-            throw new IllegalStateException("Cannot add sublisteners after listening range was set!");
-        }
-        this.listeners.add(listener);
+        this.changeListeners(() -> this.listeners.add(listener));
     }
 
     public void removeListener(NearbyEntityListener listener) {
-        this.listeners.remove(listener);
+        this.changeListeners(() -> this.listeners.remove(listener));
+    }
+
+    private void changeListeners(Runnable change) {
+        SectionedEntityCache<? extends EntityLike> entityCache = this.entityCache;
+        ChunkSectionPos centerPos = this.centerPos;
+
+        //Register again, as the range might change, and added listeners must be notified about the entities already in range
+        if (centerPos != null) {
+            this.forEachChunkInRangeChange(entityCache, centerPos, null);
+        }
+        change.run();
+        this.range = null;
+        if (centerPos != null) {
+            this.forEachChunkInRangeChange(entityCache, null, centerPos);
+        }
+    }
+
+    @Override
+    public void forEachChunkInRangeChange(SectionedEntityCache<? extends EntityLike> entityCache, @Nullable ChunkSectionPos prevCenterPos, @Nullable ChunkSectionPos newCenterPos) {
+        NearbyEntityListener.super.forEachChunkInRangeChange(entityCache, prevCenterPos, newCenterPos);
+        this.entityCache = newCenterPos == null ? null : entityCache;
+        this.centerPos = newCenterPos;
     }
 
     @Override

@@ -23,19 +23,26 @@ public abstract class WorldMixin implements HeightLimitView {
     public abstract WorldChunk getChunk(int i, int j);
 
     /**
-     * @reason Reduce method size to help the JVM inline, Avoid excess height limit checks
+     * @reason Reduce method size to help the JVM inline
      * @author 2No2Name
      */
     @Overwrite
     public BlockState getBlockState(BlockPos pos) {
-        WorldChunk worldChunk = this.getChunk(ChunkSectionPos.getSectionCoord(pos.getX()), ChunkSectionPos.getSectionCoord(pos.getZ()));
-        ChunkSection[] sections = worldChunk.getSectionArray();
         int x = pos.getX();
         int y = pos.getY();
         int z = pos.getZ();
 
+        //Like in vanilla, positions outside the height limit must not load the chunk
+        if (this.isOutOfHeightLimit(y)) {
+            return OUTSIDE_WORLD_BLOCK;
+        }
+
+        WorldChunk worldChunk = this.getChunk(ChunkSectionPos.getSectionCoord(x), ChunkSectionPos.getSectionCoord(z));
+        ChunkSection[] sections = worldChunk.getSectionArray();
+
         int chunkY = this.getSectionIndex(y);
-        if (chunkY < 0 || chunkY >= sections.length) {
+        //worldChunk.isEmpty() for EmptyChunk which is only VOID_AIR, used for client-side unloaded chunk
+        if (chunkY < 0 || chunkY >= sections.length || worldChunk.isEmpty()) {
             return OUTSIDE_WORLD_BLOCK;
         }
 
@@ -44,7 +51,6 @@ public abstract class WorldMixin implements HeightLimitView {
             return INSIDE_WORLD_DEFAULT_BLOCK;
         }
         return section.getBlockState(x & 15, y & 15, z & 15);
-        //This code path is slower than with the extra world height limit check. Tradeoff in favor of the default path.
     }
 
     @Redirect(

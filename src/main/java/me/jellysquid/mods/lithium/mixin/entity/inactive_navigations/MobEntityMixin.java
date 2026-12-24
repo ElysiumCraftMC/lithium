@@ -59,12 +59,27 @@ public abstract class MobEntityMixin extends Entity implements NavigatingEntity 
     }
 
     @Override
+    public void refreshNavigationActivity() {
+        if (this.isRegisteredToWorld() && this.registeredNavigation.getCurrentPath() != null) {
+            ((ServerWorldExtended) this.world).setNavigationActive((MobEntity) (Object) this);
+        }
+    }
+
+    @Override
     public void updateNavigationRegistration() {
         if (this.isRegisteredToWorld()) {
             EntityNavigation navigation = this.getNavigation();
-            if (this.registeredNavigation != navigation) {
+            EntityNavigation prevNavigation = this.registeredNavigation;
+            if (prevNavigation != navigation) {
                 ((ServerWorldExtended) this.world).setNavigationInactive((MobEntity) (Object) this);
                 this.registeredNavigation = navigation;
+
+                MobEntity prevNavigationOwner = ((EntityNavigationAccessor) prevNavigation).getMobEntity();
+                if (prevNavigationOwner != (Object) this) {
+                    //While riding another mob, the navigation of the other mob is used. After dismounting, the other mob
+                    //still uses its navigation.
+                    ((NavigatingEntity) prevNavigationOwner).refreshNavigationActivity();
+                }
 
                 if (navigation.getCurrentPath() != null) {
                     ((ServerWorldExtended) this.world).setNavigationActive((MobEntity) (Object) this);

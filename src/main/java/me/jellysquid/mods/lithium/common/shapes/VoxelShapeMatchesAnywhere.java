@@ -31,6 +31,7 @@ public class VoxelShapeMatchesAnywhere {
                     return;
                 }
                 cir.setReturnValue(predicate.apply(true, false) || predicate.apply(false, true));
+                return;
             } else if (predicate.apply(true, false) &&
                     exceedsShape((VoxelShapeSimpleCube) shapeA, (VoxelShapeSimpleCube) shapeB)) {
                 cir.setReturnValue(true);
@@ -127,21 +128,26 @@ public class VoxelShapeMatchesAnywhere {
                 shapeA.getMin(Z) > shapeA.getMax(Z) - 3e-7;
     }
 
+    /**
+     * {@link net.minecraft.util.shape.SimplePairList} merges point positions of the two shapes that are within 1e-7:
+     * The positions x and y are kept separate if and only if (x < y - 1e-7) || (y < x - 1e-7).
+     * The comparisons must have exactly this form, as moving the 1e-7 to the other side leads to different rounding.
+     */
     private static boolean exceedsCube(VoxelShapeSimpleCube a, double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
-        return a.getMin(X) < minX - 1e-7 || a.getMax(X) > maxX + 1e-7 ||
-                a.getMin(Y) < minY - 1e-7 || a.getMax(Y) > maxY + 1e-7 ||
-                a.getMin(Z) < minZ - 1e-7 || a.getMax(Z) > maxZ + 1e-7;
+        return a.getMin(X) < minX - 1e-7 || maxX < a.getMax(X) - 1e-7 ||
+                a.getMin(Y) < minY - 1e-7 || maxY < a.getMax(Y) - 1e-7 ||
+                a.getMin(Z) < minZ - 1e-7 || maxZ < a.getMax(Z) - 1e-7;
     }
 
     private static boolean exceedsShape(VoxelShapeSimpleCube a, VoxelShapeSimpleCube b) {
-        return a.getMin(X) < b.getMin(X) - 1e-7 || a.getMax(X) > b.getMax(X) + 1e-7 ||
-                a.getMin(Y) < b.getMin(Y) - 1e-7 || a.getMax(Y) > b.getMax(Y) + 1e-7 ||
-                a.getMin(Z) < b.getMin(Z) - 1e-7 || a.getMax(Z) > b.getMax(Z) + 1e-7;
+        return a.getMin(X) < b.getMin(X) - 1e-7 || b.getMax(X) < a.getMax(X) - 1e-7 ||
+                a.getMin(Y) < b.getMin(Y) - 1e-7 || b.getMax(Y) < a.getMax(Y) - 1e-7 ||
+                a.getMin(Z) < b.getMin(Z) - 1e-7 || b.getMax(Z) < a.getMax(Z) - 1e-7;
     }
 
     private static boolean intersects(VoxelShapeSimpleCube a, VoxelShapeSimpleCube b) {
-        return a.getMin(X) < b.getMax(X) - 1e-7 && a.getMax(X) > b.getMin(X) + 1e-7 &&
-                a.getMin(Y) < b.getMax(Y) - 1e-7 && a.getMax(Y) > b.getMin(Y) + 1e-7 &&
-                a.getMin(Z) < b.getMax(Z) - 1e-7 && a.getMax(Z) > b.getMin(Z) + 1e-7;
+        return a.getMin(X) < b.getMax(X) - 1e-7 && b.getMin(X) < a.getMax(X) - 1e-7 &&
+                a.getMin(Y) < b.getMax(Y) - 1e-7 && b.getMin(Y) < a.getMax(Y) - 1e-7 &&
+                a.getMin(Z) < b.getMax(Z) - 1e-7 && b.getMin(Z) < a.getMax(Z) - 1e-7;
     }
 }

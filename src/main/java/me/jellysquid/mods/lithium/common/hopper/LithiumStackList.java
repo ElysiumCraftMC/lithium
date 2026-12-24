@@ -4,24 +4,29 @@ import me.jellysquid.mods.lithium.api.inventory.LithiumDefaultedList;
 import me.jellysquid.mods.lithium.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
 import me.jellysquid.mods.lithium.mixin.block.hopper.DefaultedListAccessor;
 import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.inventory.DoubleInventory;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.collection.DefaultedList;
 import net.minecraft.util.math.MathHelper;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 public class LithiumStackList extends DefaultedList<ItemStack> implements LithiumDefaultedList {
     final int maxCountPerStack;
 
     protected int cachedSignalStrength;
     private ComparatorUpdatePattern cachedComparatorUpdatePattern;
-
+    //The parent stack list and its mod count the cached pattern was created for. Null for inventories that aren't double inventories.
+    private LithiumDoubleStackList cachedComparatorUpdatePatternParent;
+    private long cachedComparatorUpdatePatternParentModCount;
     private boolean signalStrengthOverride;
 
     private long modCount;
     private int occupiedSlots;
     private int fullSlots;
-
+    //Stacks with more items than the maximum count. Vanilla does not always handle them as full stacks.
+    private int overstackedSlots;
     LithiumDoubleStackList parent; //only used for double chests
 
     InventoryChangeTracker inventoryModificationCallback;
@@ -38,14 +43,14 @@ public class LithiumStackList extends DefaultedList<ItemStack> implements Lithiu
 
         this.occupiedSlots = 0;
         this.fullSlots = 0;
+        this.overstackedSlots = 0;
         int size = this.size();
         for (int i = 0; i < size; i++) {
             ItemStack stack = this.get(i);
             if (!stack.isEmpty()) {
                 this.occupiedSlots++;
-                if (stack.getMaxCount() <= stack.getCount()) {
-                    this.fullSlots++;
-                }
+                this.fullSlots += isFullCount(stack, stack.getCount());
+                this.overstackedSlots += isOverstackedCount(stack, stack.getCount());
                 //noinspection ConstantConditions
                 ((StorableItemStack) (Object) stack).registerToInventory(this, i);
             }
@@ -71,15 +76,15 @@ public class LithiumStackList extends DefaultedList<ItemStack> implements Lithiu
         //fix occupied/full slot counters
         this.occupiedSlots = 0;
         this.fullSlots = 0;
+        this.overstackedSlots = 0;
         int size = this.size();
         //noinspection ForLoopReplaceableByForEach
         for (int i = 0; i < size; i++) {
             ItemStack stack = this.get(i);
             if (!stack.isEmpty()) {
                 this.occupiedSlots++;
-                if (stack.getMaxCount() <= stack.getCount()) {
-                    this.fullSlots++;
-                }
+                this.fullSlots += isFullCount(stack, stack.getCount());
+                this.overstackedSlots += isOverstackedCount(stack, stack.getCount());
                 //noinspection ConstantConditions
                 ((StorableItemStack) (Object) stack).unregisterFromInventory(this);
             }
@@ -101,10 +106,9 @@ public class LithiumStackList extends DefaultedList<ItemStack> implements Lithiu
             //noinspection ConstantConditions
             ((StorableItemStack) (Object) stack).unregisterFromInventory(this, slot);
         }
-        int maxCount = stack.getMaxCount();
         this.occupiedSlots -= newCount <= 0 ? 1 : 0;
-        this.fullSlots += (newCount >= maxCount ? 1 : 0) - (count >= maxCount ? 1 : 0);
-
+        this.fullSlots += isFullCount(stack, newCount) - isFullCount(stack, count);
+        this.overstackedSlots += isOverstackedCount(stack, newCount) - isOverstackedCount(stack, count);
         this.changed();
     }
 
@@ -126,21 +130,32 @@ public class LithiumStackList extends DefaultedList<ItemStack> implements Lithiu
 
     @Override
     public ItemStack set(int index, ItemStack element) {
-        ItemStack previous = super.set(index, element);
+        ItemStack replaced = super.set(index, element);
+        ItemStack previous = replaced;
+        //Handle stack resurrection: The stack count was set to 0, which unregistered the stack. Then the count was
+        //increased again, and the same stack is set into the slot. The slot was tracked as empty slot since then.
+        //noinspection ConstantConditions
+        if (previous == element && !element.isEmpty() && !((StorableItemStack) (Object) element).isRegisteredToInventory(this, index)) {
+            previous = ItemStack.EMPTY;
+        }
+
         if (previous != element) {
-            //noinspection ConstantConditions
-            ((StorableItemStack) (Object) previous).unregisterFromInventory(this, index);
+            if (!previous.isEmpty()) {
+                //noinspection ConstantConditions
+                ((StorableItemStack) (Object) previous).unregisterFromInventory(this, index);
+            }
             if (!element.isEmpty()) {
                 //noinspection ConstantConditions
                 ((StorableItemStack) (Object) element).registerToInventory(this, index);
             }
 
             this.occupiedSlots += (previous.isEmpty() ? 1 : 0) - (element.isEmpty() ? 1 : 0);
-            this.fullSlots += (element.getCount() >= element.getMaxCount() ? 1 : 0) - (previous.getCount() >= previous.getMaxCount() ? 1 : 0);
+            this.fullSlots += isFullCount(element, element.getCount()) - isFullCount(previous, previous.getCount());
+            this.overstackedSlots += isOverstackedCount(element, element.getCount()) - isOverstackedCount(previous, previous.getCount());
             this.changed();
         }
 
-        return previous;
+        return replaced;
     }
 
     @Override
@@ -223,15 +238,21 @@ public class LithiumStackList extends DefaultedList<ItemStack> implements Lithiu
 
 
     /**
-     * @param masterStackList the stacklist of the inventory that comparators read from (double inventory for double chests)
-     * @param inventory       the blockentity / inventory that this stacklist is inside
+     * @param thisInventory   the blockentity / inventory that this stacklist is inside
+     * @param parentStackList the stacklist of the double inventory that comparators read from, null if thisInventory is not part of a double inventory
+     * @param parentInventory the double inventory that comparators read from, null if thisInventory is not part of a double inventory
+     * @param slotOffset      the index of the first slot of thisInventory in the parentInventory
      */
-    public void runComparatorUpdatePatternOnFailedExtract(LithiumStackList masterStackList, Inventory inventory) {
-        if (inventory instanceof BlockEntity) {
-            if (this.cachedComparatorUpdatePattern == null) {
-                this.cachedComparatorUpdatePattern = HopperHelper.determineComparatorUpdatePattern(inventory, masterStackList);
+    public void runComparatorUpdatePatternOnFailedExtract(Inventory thisInventory, @Nullable LithiumDoubleStackList parentStackList, @Nullable DoubleInventory parentInventory, int slotOffset) {
+        if (thisInventory instanceof BlockEntity) {
+            long parentModCount = parentStackList != null ? parentStackList.getModCount() : 0;
+            if (this.cachedComparatorUpdatePattern == null || this.cachedComparatorUpdatePatternParent != parentStackList || this.cachedComparatorUpdatePatternParentModCount != parentModCount) {
+                this.cachedComparatorUpdatePattern = HopperHelper.determineComparatorUpdatePattern(thisInventory, this, parentInventory, parentStackList, slotOffset);
+                this.cachedComparatorUpdatePatternParent = parentStackList;
+                this.cachedComparatorUpdatePatternParentModCount = parentModCount;
             }
-            this.cachedComparatorUpdatePattern.apply((BlockEntity) inventory, masterStackList);
+            LithiumStackList topLevelStackList = parentStackList != null ? parentStackList : this;
+            this.cachedComparatorUpdatePattern.apply((BlockEntity) thisInventory, topLevelStackList);
         }
     }
 
@@ -243,16 +264,47 @@ public class LithiumStackList extends DefaultedList<ItemStack> implements Lithiu
         return this.occupiedSlots;
     }
 
-    public int getFullSlots() {
-        return this.fullSlots;
+    /**
+     * @return whether no slot can receive more items, like {@code HopperBlockEntity.isInventoryFull}
+     */
+    public boolean isFull() {
+        return this.fullSlots == this.size();
     }
 
+    /**
+     * @return whether all slots contain exactly the maximum count of items, like {@code HopperBlockEntity.isFull}
+     */
+    public boolean isFullExact() {
+        return this.isFull() && this.overstackedSlots == 0;
+    }
+
+    private static int isFullCount(ItemStack stack, int count) {
+        return count >= stack.getMaxCount() ? 1 : 0;
+    }
+
+    private static int isOverstackedCount(ItemStack stack, int count) {
+        return count > stack.getMaxCount() ? 1 : 0;
+    }
+
+    /**
+     * Failed extraction attempts, e.g. from a second hopper under a double chest, remove and restore an item. Even though
+     * the inventory is the same as before, the mod count increases, causing other hoppers to assume the inventory changed.
+     *
+     * @param amount amount to subtract from the mod count
+     * @param slot   index of the affected slot
+     */
+    public void rollbackModCount(int amount, int slot) {
+        this.modCount -= amount;
+    }
     @Override
     public void changedInteractionConditions() {
         this.changed();
     }
 
 
+    /**
+     * Links the stack list to the corresponding block entity to propagate the next inventory change
+     */
     public void setInventoryModificationCallback(@NotNull InventoryChangeTracker inventoryModificationCallback) {
         if (this.inventoryModificationCallback != null && this.inventoryModificationCallback != inventoryModificationCallback) {
             this.inventoryModificationCallback.emitCallbackReplaced();

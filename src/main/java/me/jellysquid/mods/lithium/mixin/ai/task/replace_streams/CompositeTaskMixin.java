@@ -27,6 +27,14 @@ public class CompositeTaskMixin<E extends LivingEntity> extends Task<E> {
     @Final
     private Set<MemoryModuleType<?>> memoriesToForgetWhenStopped;
 
+    @Shadow
+    @Final
+    private CompositeTask.Order order;
+
+    @Shadow
+    @Final
+    private CompositeTask.RunMode runMode;
+
     public CompositeTaskMixin(Map<MemoryModuleType<?>, MemoryModuleState> requiredMemoryState) {
         super(requiredMemoryState);
     }
@@ -79,6 +87,27 @@ public class CompositeTaskMixin<E extends LivingEntity> extends Task<E> {
 
         for (MemoryModuleType<?> module : this.memoriesToForgetWhenStopped) {
             brain.forget(module);
+        }
+    }
+
+    /**
+     * @reason Replace stream code with traditional iteration
+     * @author 2No2Name
+     */
+    @Override
+    @Overwrite
+    public void run(ServerWorld world, E entity, long time) {
+        this.order.apply(this.tasks);
+        if (this.runMode != CompositeTask.RunMode.RUN_ONE && this.runMode != CompositeTask.RunMode.TRY_ALL) {
+            this.runMode.run(this.tasks.stream(), world, entity, time);
+            return;
+        }
+        for (Task<? super E> task : WeightedListIterable.cast(this.tasks)) {
+            if (task.getStatus() == Task.Status.STOPPED) {
+                if (task.tryStarting(world, entity, time) && this.runMode == CompositeTask.RunMode.RUN_ONE) {
+                    return;
+                }
+            }
         }
     }
 }
