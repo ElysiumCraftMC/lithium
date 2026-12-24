@@ -20,6 +20,19 @@ public class BlockStateFlags {
     public static final TrackedBlockStatePredicate LAVA;
     public static final TrackedBlockStatePredicate[] ALL_FLAGS;
 
+    private static volatile int blockCountVersion = 1;
+
+    /**
+     * Block counts that were created with another version must not be used, because the flags of block states changed.
+     */
+    public static int getBlockCountVersion() {
+        return blockCountVersion;
+    }
+
+    public static synchronized void invalidateBlockCounts() {
+        blockCountVersion++;
+    }
+
     static {
         ArrayList<TrackedBlockStatePredicate> allFlags = new ArrayList<>();
 

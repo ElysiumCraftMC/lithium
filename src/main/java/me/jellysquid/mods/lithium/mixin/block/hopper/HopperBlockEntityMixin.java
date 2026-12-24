@@ -1,8 +1,10 @@
 package me.jellysquid.mods.lithium.mixin.block.hopper;
 
+import me.jellysquid.mods.lithium.api.inventory.LithiumCacheableInventory;
 import me.jellysquid.mods.lithium.api.inventory.LithiumCooldownReceivingInventory;
 import me.jellysquid.mods.lithium.api.inventory.LithiumInventory;
 import me.jellysquid.mods.lithium.common.block.entity.SleepingBlockEntity;
+import me.jellysquid.mods.lithium.common.block.entity.SleepingHopper;
 import me.jellysquid.mods.lithium.common.block.entity.inventory_change_tracking.InventoryChangeListener;
 import me.jellysquid.mods.lithium.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
 import me.jellysquid.mods.lithium.common.block.entity.inventory_comparator_tracking.ComparatorTracker;
@@ -19,7 +21,6 @@ import net.minecraft.block.entity.Hopper;
 import net.minecraft.block.entity.HopperBlockEntity;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
-import net.minecraft.inventory.DoubleInventory;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.inventory.SidedInventory;
 import net.minecraft.item.ItemStack;
@@ -33,6 +34,7 @@ import org.spongepowered.asm.mixin.Intrinsic;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
@@ -186,7 +188,7 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
 
 
         //noinspection ConstantConditions
-        if (!(hopperBlockEntity.insertInventory == insertInventory && hopperBlockEntity.insertStackList.getFullSlots() == hopperBlockEntity.insertStackList.size())) {
+        if (!(hopperBlockEntity.insertInventory == insertInventory && hopperBlockEntity.insertStackList.isFull())) {
             Direction fromDirection = hopperState.get(HopperBlock.FACING).getOpposite();
             int size = hopperStackList.size();
             //noinspection ForLoopReplaceableByForEach
@@ -197,14 +199,17 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
                     if (transferSuccess) {
                         if (insertInventoryWasEmptyHopperNotDisabled) {
                             HopperBlockEntityMixin receivingHopper = (HopperBlockEntityMixin) insertInventory;
+                            if (hopperBlockEntity.getVanillaLastTickTime() < world.getTime() && receivingHopper instanceof SleepingHopper sleepingHopper) {
+                                sleepingHopper.lithium$handleTransferFromHopperBeforeItsTick();
+                            }
                             int k = 8;
-                            if (receivingHopper.lastTickTime >= hopperBlockEntity.lastTickTime) {
+                            if (receivingHopper.lastTickTime >= hopperBlockEntity.getVanillaLastTickTime()) {
                                 k = 7;
                             }
                             receivingHopper.setTransferCooldown(k);
                         }
                         if (insertInventoryHandlesModdedCooldown) {
-                            ((LithiumCooldownReceivingInventory) insertInventory).setTransferCooldown(hopperBlockEntity.lastTickTime);
+                            ((LithiumCooldownReceivingInventory) insertInventory).setTransferCooldown(hopperBlockEntity.getVanillaLastTickTime());
                         }
                         insertInventory.markDirty();
                         cir.setReturnValue(true);
@@ -242,8 +247,7 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
         if (hopperStackList.getModCount() == hopperBlockEntity.myModCountAtLastExtract) {
             if (fromStackList.getModCount() == hopperBlockEntity.extractStackListModCount) {
                 if (!(from instanceof ComparatorTracker comparatorTracker) || comparatorTracker.hasAnyComparatorNearby()) {
-                    //noinspection CollectionAddedToSelf
-                    fromStackList.runComparatorUpdatePatternOnFailedExtract(fromStackList, from);
+                    fromStackList.runComparatorUpdatePatternOnFailedExtract(from, null, null, 0);
                 }
                 cir.setReturnValue(false);
                 return;
@@ -275,6 +279,8 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
                 }
                 //calling setStack is necessary due to its side effects (markDirty in LootableContainerBlockEntity)
                 from.setStack(fromSlot, restoredStack);
+                //The two changes above (taking the item, putting it back) cancel out
+                fromStackList.rollbackModCount(2, fromSlot);
             }
         }
         hopperBlockEntity.myModCountAtLastExtract = hopperStackList.getModCount();
@@ -294,7 +300,7 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
     private static boolean lithiumHopperIsFull(HopperBlockEntity hopperBlockEntity) {
         //noinspection ConstantConditions
         LithiumStackList lithiumStackList = InventoryHelper.getLithiumStackList((HopperBlockEntityMixin) (Object) hopperBlockEntity);
-        return lithiumStackList.getFullSlots() == lithiumStackList.size();
+        return lithiumStackList.isFullExact();
     }
 
     @Redirect(
@@ -397,7 +403,7 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
             this.insertStackListModCount = 0;
         }
 
-        if (insertInventory instanceof BlockEntity || insertInventory instanceof DoubleInventory) {
+        if (insertInventory instanceof BlockEntity || insertInventory instanceof LithiumDoubleInventory) {
             this.insertBlockInventory = insertInventory;
             if (insertInventory instanceof InventoryChangeTracker) {
                 this.insertionMode = HopperCachingState.BlockInventory.REMOVAL_TRACKING_BLOCK_ENTITY;
@@ -462,7 +468,7 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
             this.extractStackListModCount = 0;
         }
 
-        if (extractInventory instanceof BlockEntity || extractInventory instanceof DoubleInventory) {
+        if (extractInventory instanceof BlockEntity || extractInventory instanceof LithiumDoubleInventory) {
             this.extractBlockInventory = extractInventory;
             if (extractInventory instanceof InventoryChangeTracker) {
                 this.extractionMode = HopperCachingState.BlockInventory.REMOVAL_TRACKING_BLOCK_ENTITY;
@@ -516,7 +522,9 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
         //No Cached Inventory: Get like vanilla and cache
         blockInventory = HopperHelper.vanillaGetBlockInventory(world, this.getPos().up());
         blockInventory = HopperHelper.replaceDoubleInventory(blockInventory);
-        this.cacheExtractBlockInventory(blockInventory);
+        if (!(blockInventory instanceof LithiumCacheableInventory cacheable) || cacheable.hopperCanReuseInventoryUntilBlockEntityInvalidatedOrBlockStateChangedLithium()) {
+            this.cacheExtractBlockInventory(blockInventory);
+        }
         return blockInventory;
     }
 
@@ -555,10 +563,22 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
         Direction direction = hopperState.get(HopperBlock.FACING);
         blockInventory = HopperHelper.vanillaGetBlockInventory(world, this.getPos().offset(direction));
         blockInventory = HopperHelper.replaceDoubleInventory(blockInventory);
-        this.cacheInsertBlockInventory(blockInventory);
+        if (!(blockInventory instanceof LithiumCacheableInventory cacheable) || cacheable.hopperCanReuseInventoryUntilBlockEntityInvalidatedOrBlockStateChangedLithium()) {
+            this.cacheInsertBlockInventory(blockInventory);
+        }
         return blockInventory;
     }
 
+
+    /**
+     * Item entities can make a hopper transfer items while it is sleeping or before it is ticked after waking up, see
+     * {@link HopperBlockEntity#onEntityCollided}.
+     * Sleeping hoppers use {@link Long#MAX_VALUE} as last tick time, which must not be used for comparisons with the current time.
+     */
+    @Unique
+    private long getVanillaLastTickTime() {
+        return this.lastTickTime == Long.MAX_VALUE && this.world != null ? this.world.getTime() - 1 : this.lastTickTime;
+    }
 
     public Inventory getInsertInventory(World world, BlockState hopperState) {
         Inventory blockInventory = this.getInsertBlockInventory(world, hopperState);
@@ -570,7 +590,7 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
             this.initInsertInventoryTracker(world, hopperState);
         }
         if (this.insertInventoryEntityTracker.isUnchangedSince(this.insertInventoryEntityFailedSearchTime)) {
-            this.insertInventoryEntityFailedSearchTime = this.lastTickTime;
+            this.insertInventoryEntityFailedSearchTime = this.getVanillaLastTickTime();
             return null;
         }
         this.insertInventoryEntityFailedSearchTime = Long.MIN_VALUE;
@@ -578,7 +598,7 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
 
         List<Inventory> inventoryEntities = this.insertInventoryEntityTracker.getEntities(this.insertInventoryEntityBox);
         if (inventoryEntities.isEmpty()) {
-            this.insertInventoryEntityFailedSearchTime = this.lastTickTime;
+            this.insertInventoryEntityFailedSearchTime = this.getVanillaLastTickTime();
             //Remember failed entity search timestamp. This allows shortcutting if no entity movement happens.
             return null;
         }
@@ -678,14 +698,15 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
             }
         }
 
-        if (this.insertionMode == HopperCachingState.BlockInventory.REMOVAL_TRACKING_BLOCK_ENTITY) {
-            assert this.insertBlockInventory != null;
-            ((InventoryChangeTracker) this.insertBlockInventory).stopListenForMajorInventoryChanges(this);
-        }
         this.invalidateBlockInsertionData();
     }
 
     private void invalidateBlockInsertionData() {
+        if (this.insertionMode == HopperCachingState.BlockInventory.REMOVAL_TRACKING_BLOCK_ENTITY) {
+            assert this.insertBlockInventory != null;
+            ((InventoryChangeTracker) this.insertBlockInventory).stopListenForMajorInventoryChanges(this);
+        }
+
         this.insertionMode = HopperCachingState.BlockInventory.UNKNOWN;
         this.insertBlockInventory = null;
         this.insertInventory = null;
@@ -712,14 +733,15 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
                 this.collectItemEntityTrackerWasEmpty = false;
             }
         }
-        if (this.extractionMode == HopperCachingState.BlockInventory.REMOVAL_TRACKING_BLOCK_ENTITY) {
-            assert this.extractBlockInventory != null;
-            ((InventoryChangeTracker) this.extractBlockInventory).stopListenForMajorInventoryChanges(this);
-        }
         this.invalidateBlockExtractionData();
     }
 
     private void invalidateBlockExtractionData() {
+        if (this.extractionMode == HopperCachingState.BlockInventory.REMOVAL_TRACKING_BLOCK_ENTITY) {
+            assert this.extractBlockInventory != null;
+            ((InventoryChangeTracker) this.extractBlockInventory).stopListenForMajorInventoryChanges(this);
+        }
+
         this.extractionMode = HopperCachingState.BlockInventory.UNKNOWN;
         this.extractBlockInventory = null;
         this.extractInventory = null;
@@ -744,7 +766,7 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
     }
 
     private void checkSleepingConditions() {
-        if (this.needsCooldown()) {
+        if (this.needsCooldown() || this.world == null) {
             return;
         }
         if (this instanceof SleepingBlockEntity thisSleepingBlockEntity) {
@@ -763,12 +785,15 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
 
                 LithiumStackList thisStackList = InventoryHelper.getLithiumStackList(this);
 
-                if (this.extractionMode != HopperCachingState.BlockInventory.BLOCK_STATE && thisStackList.getFullSlots() != thisStackList.size()) {
+                if (this.extractionMode != HopperCachingState.BlockInventory.BLOCK_STATE && !thisStackList.isFullExact()) {
                     if (this.extractionMode == HopperCachingState.BlockInventory.REMOVAL_TRACKING_BLOCK_ENTITY) {
                         Inventory blockInventory = this.extractBlockInventory;
                         if (this.extractStackList != null &&
                                 blockInventory instanceof InventoryChangeTracker) {
-                            if (!this.extractStackList.maybeSendsComparatorUpdatesOnFailedExtract() || (blockInventory instanceof ComparatorTracker comparatorTracker && !comparatorTracker.hasAnyComparatorNearby())) {
+                            //Hoppers must not sleep when failed extract attempts send observable comparator updates.
+                            //Empty inventories never send comparator updates on failed extract attempts.
+                            if (this.extractStackList.getOccupiedSlots() == 0 || !this.extractStackList.maybeSendsComparatorUpdatesOnFailedExtract() ||
+                                    (blockInventory instanceof ComparatorTracker comparatorTracker && !comparatorTracker.hasAnyComparatorNearby())) {
                                 listenToExtractTracker = true;
                             } else {
                                 return;
@@ -803,6 +828,12 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
                     }
                 }
 
+                //The trackers are initialized when the hopper searches for entities for the first time
+                if (listenToInsertEntities && this.insertInventoryEntityTracker == null ||
+                        listenToExtractEntities && (this.extractInventoryEntityTracker == null || this.collectItemEntityTracker == null)) {
+                    return;
+                }
+
                 if (listenToExtractTracker) {
                     ((InventoryChangeTracker) this.extractBlockInventory).listenForContentChangesOnce(this.extractStackList, this);
                 }
@@ -810,19 +841,10 @@ public abstract class HopperBlockEntityMixin extends BlockEntity implements Hopp
                     ((InventoryChangeTracker) this.insertBlockInventory).listenForContentChangesOnce(this.insertStackList, this);
                 }
                 if (listenToInsertEntities) {
-                    if (this.insertInventoryEntityTracker == null) {
-                        this.initInsertInventoryTracker(this.world, this.getCachedState());
-                    }
                     this.insertInventoryEntityTracker.listenToEntityMovementOnce(this);
                 }
                 if (listenToExtractEntities) {
-                    if (this.extractInventoryEntityTracker == null) {
-                        this.initExtractInventoryTracker(this.world);
-                    }
                     this.extractInventoryEntityTracker.listenToEntityMovementOnce(this);
-                    if (this.collectItemEntityTracker == null) {
-                        this.initCollectItemEntityTracker();
-                    }
                     this.collectItemEntityTracker.listenToEntityMovementOnce(this);
                 }
                 thisTracker.listenForContentChangesOnce(thisStackList, this);

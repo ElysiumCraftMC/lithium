@@ -5,6 +5,7 @@ import me.jellysquid.mods.lithium.common.reflection.ReflectionUtil;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.boss.dragon.EnderDragonEntity;
+import net.minecraft.entity.boss.dragon.EnderDragonPart;
 import net.minecraft.entity.mob.ShulkerEntity;
 import net.minecraft.entity.vehicle.MinecartEntity;
 
@@ -84,11 +85,19 @@ public class EntityClassGroup {
 
     public static class NoDragonClassGroup extends EntityClassGroup {
         public static final NoDragonClassGroup BOAT_SHULKER_LIKE_COLLISION; //aka entities that other entities will do block-like collisions with when moving
+        /**
+         * Whether a mod gave ender dragons or their parts hard collision. As dragons and their parts are not covered by
+         * the class group, optimizations using the class group must not be used in this case.
+         */
+        public static final boolean DRAGON_HAS_BOAT_SHULKER_LIKE_COLLISION;
 
         static {
             String remapped_method_30948 = FabricLoader.getInstance().getMappingResolver().mapMethodName("intermediary", "net.minecraft.class_1297", "method_30948", "()Z");
             BOAT_SHULKER_LIKE_COLLISION = new NoDragonClassGroup(
-                    (Class<?> entityClass) -> ReflectionUtil.hasMethodOverride(entityClass, Entity.class, true, remapped_method_30948));
+                    (Class<?> entityClass) -> !EnderDragonEntity.class.isAssignableFrom(entityClass) &&
+                            ReflectionUtil.hasMethodOverride(entityClass, Entity.class, true, remapped_method_30948));
+            DRAGON_HAS_BOAT_SHULKER_LIKE_COLLISION = ReflectionUtil.hasMethodOverride(EnderDragonEntity.class, Entity.class, true, remapped_method_30948) ||
+                    ReflectionUtil.hasMethodOverride(EnderDragonPart.class, Entity.class, true, remapped_method_30948);
 
             if ((!BOAT_SHULKER_LIKE_COLLISION.contains(ShulkerEntity.class))) {
                 throw new AssertionError();

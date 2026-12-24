@@ -1,8 +1,9 @@
-package me.jellysquid.mods.lithium.mixin.world.explosions;
+package me.jellysquid.mods.lithium.mixin.world.explosions.block_raycast;
 
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import me.jellysquid.mods.lithium.common.explosion.ExplosionBlockCache;
 import me.jellysquid.mods.lithium.common.util.Pos;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -82,6 +83,8 @@ public abstract class ExplosionMixin {
 
     private int minY, maxY;
 
+    private ExplosionBlockCache blockCache;
+
     @Inject(
             method = "<init>(Lnet/minecraft/world/World;Lnet/minecraft/entity/Entity;Lnet/minecraft/entity/damage/DamageSource;Lnet/minecraft/world/explosion/ExplosionBehavior;DDDFZLnet/minecraft/world/explosion/Explosion$DestructionType;)V",
             at = @At("TAIL")
@@ -130,6 +133,7 @@ public abstract class ExplosionMixin {
         // allocations of this function. The overhead of packing block positions into integer format is negligible
         // compared to a memory allocation and associated overhead of hashing real objects in a set.
         final LongOpenHashSet touched = new LongOpenHashSet(0);
+        this.blockCache = ExplosionBlockCache.getCleared();
 
         final Random random = this.world.random;
 
@@ -142,18 +146,17 @@ public abstract class ExplosionMixin {
                 boolean yPlane = rayY == 0 || rayY == 15;
                 double vecY = (((float) rayY / 15.0F) * 2.0F) - 1.0F;
 
-                for (int rayZ = 0; rayZ < 16; ++rayZ) {
-                    boolean zPlane = rayZ == 0 || rayZ == 15;
+                // We only fire rays from the surface of our origin volume
+                int zIncrement = xPlane || yPlane ? 1 : 15;
+                for (int rayZ = 0; rayZ < 16; rayZ += zIncrement) {
+                    double vecZ = (((float) rayZ / 15.0F) * 2.0F) - 1.0F;
 
-                    // We only fire rays from the surface of our origin volume
-                    if (xPlane || yPlane || zPlane) {
-                        double vecZ = (((float) rayZ / 15.0F) * 2.0F) - 1.0F;
-
-                        this.performRayCast(random, vecX, vecY, vecZ, touched);
-                    }
+                    this.performRayCast(random, vecX, vecY, vecZ, touched);
                 }
             }
         }
+
+        this.blockCache = null;
 
         // We can now iterate back over the set of positions we modified and re-build BlockPos objects from them
         // This will only allocate as many objects as there are in the set, where otherwise we would allocate them
@@ -170,9 +173,9 @@ public abstract class ExplosionMixin {
     private void performRayCast(Random random, double vecX, double vecY, double vecZ, LongOpenHashSet touched) {
         double dist = Math.sqrt((vecX * vecX) + (vecY * vecY) + (vecZ * vecZ));
 
-        double normX = (vecX / dist) * 0.3D;
-        double normY = (vecY / dist) * 0.3D;
-        double normZ = (vecZ / dist) * 0.3D;
+        double normX = (vecX / dist) * 0.3F;
+        double normY = (vecY / dist) * 0.3F;
+        double normZ = (vecZ / dist) * 0.3F;
 
         float strength = this.power * (0.7F + (random.nextFloat() * 0.6F));
 
@@ -237,17 +240,14 @@ public abstract class ExplosionMixin {
      */
     private float traverseBlock(float strength, int blockX, int blockY, int blockZ, LongOpenHashSet touched) {
         BlockPos pos = this.cachedPos.set(blockX, blockY, blockZ);
+        long posLong = pos.asLong();
 
-        // Early-exit if the y-coordinate is out of bounds.
-        if (this.world.isOutOfHeightLimit(blockY)) {
-            Optional<Float> blastResistance = this.behavior.getBlastResistance((Explosion) (Object) this, this.world, pos, Blocks.AIR.getDefaultState(), Fluids.EMPTY.getDefaultState());
-            //noinspection OptionalIsPresent
-            if (blastResistance.isPresent()) {
-                return (blastResistance.get() + 0.3F) * 0.3F;
-            }
-            return 0.0F;
+        int cacheIndex = this.blockCache.find(posLong);
+        if (cacheIndex != -1) {
+            float cachedResistance = this.blockCache.getResistance(cacheIndex);
+            this.markDestroyedBlock(strength - cachedResistance, pos, posLong, this.blockCache.getState(cacheIndex), touched);
+            return cachedResistance;
         }
-
 
         int chunkX = Pos.ChunkCoord.fromBlockCoord(blockX);
         int chunkZ = Pos.ChunkCoord.fromBlockCoord(blockZ);
@@ -299,16 +299,20 @@ public abstract class ExplosionMixin {
             totalResistance = (blastResistance.get() + 0.3F) * 0.3F;
         }
 
-        // Check if this ray is still strong enough to break blocks, and if so, add this position to the set
-        // of positions to destroy
-        float reducedStrength = strength - totalResistance;
-        if (reducedStrength > 0.0F && (this.explodeAirBlocks || !blockState.isAir())) {
-            if (this.behavior.canDestroyBlock((Explosion) (Object) this, this.world, pos, blockState, reducedStrength)) {
-                touched.add(pos.asLong());
-            }
-        }
+        this.blockCache.put(posLong, blockState, totalResistance);
+        this.markDestroyedBlock(strength - totalResistance, pos, posLong, blockState, touched);
 
         return totalResistance;
     }
 
+    /**
+     * Checks if the ray is still strong enough to break the block, and if so, adds its position to the positions to destroy
+     */
+    private void markDestroyedBlock(float reducedStrength, BlockPos pos, long posLong, BlockState blockState, LongOpenHashSet touched) {
+        if (reducedStrength > 0.0F && (this.explodeAirBlocks || !blockState.isAir())) {
+            if (this.behavior.canDestroyBlock((Explosion) (Object) this, this.world, pos, blockState, reducedStrength)) {
+                touched.add(posLong);
+            }
+        }
+    }
 }

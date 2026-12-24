@@ -1,5 +1,8 @@
 package me.jellysquid.mods.lithium.common.block;
 
 public interface BlockCountingSection {
-    boolean anyMatch(TrackedBlockStatePredicate trackedBlockStatePredicate, boolean fallback);
+    /**
+     * @return false if no block in this section matches the predicate, true if there may be such blocks
+     */
+    boolean mayContainAny(TrackedBlockStatePredicate trackedBlockStatePredicate);
 }

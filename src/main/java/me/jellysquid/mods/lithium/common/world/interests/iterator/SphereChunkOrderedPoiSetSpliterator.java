@@ -12,11 +12,11 @@ import java.util.stream.Stream;
 
 public class SphereChunkOrderedPoiSetSpliterator extends Spliterators.AbstractSpliterator<Stream<PointOfInterestSet>> {
     private final int limit;
-    private final int minChunkZ;
+    private final int minChunkX;
     private final BlockPos origin;
     private final double radiusSq;
     private final RegionBasedStorageSectionExtended<PointOfInterestSet> storage;
-    private final int maxChunkZ;
+    private final int maxChunkX;
     int chunkX;
     int chunkZ;
     int iterated;
@@ -27,14 +27,14 @@ public class SphereChunkOrderedPoiSetSpliterator extends Spliterators.AbstractSp
         this.radiusSq = radius * radius;
         this.storage = storage;
 
-        int minChunkX = origin.getX() - radius - 1 >> 4;
-        int maxChunkX = origin.getX() + radius + 1 >> 4;
-        this.minChunkZ = origin.getZ() - radius - 1 >> 4;
-        this.maxChunkZ = origin.getZ() + radius + 1 >> 4;
-        this.limit = (maxChunkX - minChunkX + 1) * ((this.maxChunkZ) - (this.minChunkZ) + 1);
+        this.minChunkX = origin.getX() - radius - 1 >> 4;
+        this.maxChunkX = origin.getX() + radius + 1 >> 4;
+        int minChunkZ = origin.getZ() - radius - 1 >> 4;
+        int maxChunkZ = origin.getZ() + radius + 1 >> 4;
+        this.limit = (this.maxChunkX - this.minChunkX + 1) * (maxChunkZ - minChunkZ + 1);
 
-        this.chunkX = minChunkX;
-        this.chunkZ = this.minChunkZ;
+        this.chunkX = this.minChunkX;
+        this.chunkZ = minChunkZ;
         this.iterated = 0;
     }
 
@@ -46,16 +46,16 @@ public class SphereChunkOrderedPoiSetSpliterator extends Spliterators.AbstractSp
             } else {
                 this.iterated++;
                 boolean progress = false;
-                if (Distances.getMinChunkToBlockDistanceL2Sq(this.origin, this.chunkX, this.chunkZ) <= this.radiusSq) {
+                if (this.getMinChunkDistanceSq() <= this.radiusSq) {
                     //future work: filter sections with too high distance on the y axis as well
                     action.accept(this.storage.getWithinChunkColumn(this.chunkX, this.chunkZ));
                     progress = true;
                 }
 
-                this.chunkZ++;
-                if (this.chunkZ > maxChunkZ) {
-                    this.chunkX++;
-                    this.chunkZ = minChunkZ;
+                this.chunkX++;
+                if (this.chunkX > this.maxChunkX) {
+                    this.chunkZ++;
+                    this.chunkX = this.minChunkX;
                 }
 
                 if (progress) {
@@ -63,5 +63,11 @@ public class SphereChunkOrderedPoiSetSpliterator extends Spliterators.AbstractSp
                 }
             }
         }
+    }
+
+    private double getMinChunkDistanceSq() {
+        double distanceX = Distances.getDistanceToSection(this.origin.getX(), this.chunkX);
+        double distanceZ = Distances.getDistanceToSection(this.origin.getZ(), this.chunkZ);
+        return distanceX * distanceX + distanceZ * distanceZ;
     }
 }

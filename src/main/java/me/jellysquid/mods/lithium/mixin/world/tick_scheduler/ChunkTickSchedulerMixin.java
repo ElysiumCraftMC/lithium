@@ -15,9 +15,12 @@ import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Queue;
 import java.util.Set;
@@ -156,6 +159,9 @@ public class ChunkTickSchedulerMixin<T> {
     @Overwrite
     @Nullable
     public OrderedTick<T> pollNextTick() {
+        if (this.nextTickQueue == null) {
+            return null;
+        }
         OrderedTick<T> orderedTick = this.nextTickQueue.poll();
         if (orderedTick != null) {
             if (this.nextTickQueue.isEmpty()) {
@@ -196,21 +202,17 @@ public class ChunkTickSchedulerMixin<T> {
      */
     @Overwrite
     public void removeTicksIf(Predicate<OrderedTick<T>> predicate) {
+        Predicate<OrderedTick<T>> removalPredicate = nextTick -> {
+            if (predicate.test(nextTick)) {
+                this.allTicks.remove(tickToInt(nextTick.pos(), nextTick.type()));
+                return true;
+            }
+            return false;
+        };
+
         for (ObjectIterator<OrderedTickQueue<T>> tickQueueIterator = this.tickQueuesByTimeAndPriority.values().iterator(); tickQueueIterator.hasNext(); ) {
             OrderedTickQueue<T> nextTickQueue = tickQueueIterator.next();
-            nextTickQueue.sort();
-            boolean removed = false;
-            for (int i = 0; i < nextTickQueue.size(); i++) {
-                OrderedTick<T> nextTick = nextTickQueue.getTickAtIndex(i);
-                if (predicate.test(nextTick)) {
-                    nextTickQueue.setTickAtIndex(i, null);
-                    this.allTicks.remove(tickToInt(nextTick.pos(), nextTick.type()));
-                    removed = true;
-                }
-            }
-            if (removed) {
-                nextTickQueue.removeNullsAndConsumed();
-            }
+            nextTickQueue.removeIf(removalPredicate);
             if (nextTickQueue.isEmpty()) {
                 tickQueueIterator.remove();
             }
@@ -249,10 +251,15 @@ public class ChunkTickSchedulerMixin<T> {
                 nbtList.add(tick.toNbt(function));
             }
         }
+        //The sub tick order is not saved. Loading assigns it by list index, so the list must be in sub tick order.
+        List<OrderedTick<T>> sortedTicks = new ArrayList<>();
         for (OrderedTickQueue<T> nextTickQueue : this.tickQueuesByTimeAndPriority.values()) {
-            for (OrderedTick<T> orderedTick : nextTickQueue) {
-                nbtList.add(Tick.orderedTickToNbt(orderedTick, function, l));
-            }
+            sortedTicks.addAll(nextTickQueue);
+        }
+        sortedTicks.sort(Comparator.comparingLong(OrderedTick::subTickOrder));
+
+        for (OrderedTick<T> orderedTick : sortedTicks) {
+            nbtList.add(Tick.orderedTickToNbt(orderedTick, function, l));
         }
         return nbtList;
     }
@@ -262,14 +269,12 @@ public class ChunkTickSchedulerMixin<T> {
      * @author 2No2Name
      * @reason use our datastructures
      */
-    @Overwrite
-    public void disable(long time) {
-        if (this.ticks != null) {
-            int i = -this.ticks.size();
-            for (Tick<T> tick : this.ticks) {
-                this.queueTick(tick.createOrderedTick(time, i++));
-            }
-        }
-        this.ticks = null;
+    @Redirect(
+            method = "disable(J)V",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/tick/ChunkTickScheduler;queueTick(Lnet/minecraft/world/tick/OrderedTick;)V")
+    )
+    private void queueTickInLithiumQueue(ChunkTickScheduler<T> instance, OrderedTick<T> tick) {
+        //noinspection unchecked
+        ((ChunkTickSchedulerMixin<T>) (Object) instance).queueTick(tick);
     }
 }

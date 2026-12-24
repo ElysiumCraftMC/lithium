@@ -23,7 +23,9 @@ additional data for some optimizations.
 ## Inventory Caching
 
 Hoppers try to cache the inventory they are interacting with. If there is a cached inventory it can be used directly
-without querying the world again. This is possible for BlockEntities, Composters and no block inventory presence. The
+without querying the world again. This is possible for BlockEntities, Composters and no block inventory presence.
+BlockEntities can implement LithiumCacheableInventory to prevent caching. This is used for chests that look like one half
+of a double chest while the other half is missing, because placing the other half does not notify the hopper. The
 cache can be validated by checking whether the BlockEntity has not been removed from the world. Composters and no block
 inventory presence will be invalidated when the hopper receives a block update from the corresponding direction. A
 workaround for the update suppressing behavior when placing a hopper in a powered position
@@ -45,7 +47,7 @@ calculated like vanilla if mods do not add item types with a non-power-of-two ma
 
 The inventory modification counters are updated in LithiumStackList and ItemStackMixin. ItemStacks keep a reference to
 the LithiumStackList they are in, and they notify the LithiumStackList when their stack size is manipulated. ItemStacks
-can only be in one inventory at a time.
+can be in several inventories at the same time (item shadowing), all of their LithiumStackLists are notified.
 
 ## Entity Interaction Shortcuts
 

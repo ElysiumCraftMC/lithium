@@ -32,26 +32,43 @@ public class LithiumDoubleInventory extends DoubleInventory implements LithiumIn
      * @return The only non-removed LithiumDoubleInventory instance for the double inventory. Null if not compatible
      */
     public static LithiumDoubleInventory getLithiumInventory(DoubleInventory doubleInventory) {
+        if (doubleInventory instanceof LithiumDoubleInventory lithiumDoubleInventory) {
+            return lithiumDoubleInventory;
+        }
+
+        if (doubleInventory.getClass() != DoubleInventory.class) {
+            return null; //Avoid replacing modded double inventories
+        }
+
         Inventory vanillaFirst = ((DoubleInventoryAccessor) doubleInventory).getFirst();
         Inventory vanillaSecond = ((DoubleInventoryAccessor) doubleInventory).getSecond();
-        if (vanillaFirst != vanillaSecond && vanillaFirst instanceof LithiumInventory first && vanillaSecond instanceof LithiumInventory second) {
-            LithiumDoubleInventory newDoubleInventory = new LithiumDoubleInventory(first, second);
-            LithiumDoubleStackList doubleStackList = LithiumDoubleStackList.getOrCreate(
-                    newDoubleInventory,
+        if (vanillaFirst != vanillaSecond && isCompatible(vanillaFirst) && isCompatible(vanillaSecond)) {
+            LithiumInventory first = (LithiumInventory) vanillaFirst;
+            LithiumInventory second = (LithiumInventory) vanillaSecond;
+            return LithiumDoubleStackList.getOrCreate(
+                    first, second,
                     InventoryHelper.getLithiumStackList(first),
-                    InventoryHelper.getLithiumStackList(second),
-                    newDoubleInventory.getMaxCountPerStack()
-            );
-            newDoubleInventory.doubleStackList = doubleStackList;
-            return doubleStackList.doubleInventory;
+                    InventoryHelper.getLithiumStackList(second)
+            ).doubleInventory;
         }
         return null;
     }
 
-    private LithiumDoubleInventory(LithiumInventory first, LithiumInventory second) {
+    private static boolean isCompatible(Inventory inventory) {
+        return inventory instanceof LithiumInventory && inventory instanceof InventoryChangeTracker && inventory instanceof ComparatorTracker;
+    }
+
+    LithiumDoubleInventory(LithiumInventory first, LithiumInventory second) {
         super(first, second);
         this.first = first;
         this.second = second;
+    }
+
+    void setDoubleStackList(LithiumStackList doubleStackList) {
+        if (this.doubleStackList != null) {
+            throw new IllegalStateException("DoubleStackList already set!");
+        }
+        this.doubleStackList = doubleStackList;
     }
 
     @Override
@@ -67,32 +84,30 @@ public class LithiumDoubleInventory extends DoubleInventory implements LithiumIn
 
     @Override
     public void emitStackListReplaced() {
-        ReferenceOpenHashSet<InventoryChangeListener> listeners = this.inventoryHandlingTypeListeners;
-        if (listeners != null && !listeners.isEmpty()) {
-            listeners.forEach(inventoryChangeListener -> inventoryChangeListener.handleStackListReplaced(this));
-        }
-
         this.invalidateChangeListening();
     }
 
     @Override
     public void emitRemoved() {
-        ReferenceOpenHashSet<InventoryChangeListener> listeners = this.inventoryHandlingTypeListeners;
-        if (listeners != null && !listeners.isEmpty()) {
-            listeners.forEach(listener -> listener.handleInventoryRemoved(this));
-        }
-
         this.invalidateChangeListening();
     }
 
     private void invalidateChangeListening() {
+        //Invalidate listeners to this inventory
+        ReferenceOpenHashSet<InventoryChangeListener> listeners = this.inventoryHandlingTypeListeners;
+        this.inventoryHandlingTypeListeners = null; //Prevent concurrent modification
+        if (listeners != null && !listeners.isEmpty()) {
+            listeners.forEach(listener -> listener.handleInventoryRemoved(this));
+        }
+
         if (this.inventoryChangeListeners != null) {
             this.inventoryChangeListeners.clear();
         }
 
-        LithiumStackList lithiumStackList = InventoryHelper.getLithiumStackListOrNull(this);
-        if (lithiumStackList != null) {
-            lithiumStackList.removeInventoryModificationCallback(this);
+        //Invalidate own listening
+        if (this.inventoryHandlingTypeListeners == null) {
+            ((InventoryChangeTracker) this.first).stopListenForMajorInventoryChanges(this);
+            ((InventoryChangeTracker) this.second).stopListenForMajorInventoryChanges(this);
         }
     }
 
@@ -105,20 +120,22 @@ public class LithiumDoubleInventory extends DoubleInventory implements LithiumIn
     }
 
     @Override
-    public void forwardContentChangeOnce(InventoryChangeListener inventoryChangeListener, LithiumStackList stackList, InventoryChangeTracker thisTracker) {
+    public void forwardContentChangeOnce(InventoryChangeListener inventoryChangeListener, LithiumStackList stackList) {
         if (this.inventoryChangeListeners == null) {
             this.inventoryChangeListeners = new ReferenceOpenHashSet<>(1);
         }
-        stackList.setInventoryModificationCallback(thisTracker);
+        //Always listen to both halves. They might have dropped this listener while no major inventory changes were forwarded
+        ((InventoryChangeTracker) this.first).listenForContentChangesOnce(InventoryHelper.getLithiumStackList(this.first), this);
+        ((InventoryChangeTracker) this.second).listenForContentChangesOnce(InventoryHelper.getLithiumStackList(this.second), this);
         this.inventoryChangeListeners.add(inventoryChangeListener);
-
     }
 
     @Override
     public void forwardMajorInventoryChanges(InventoryChangeListener inventoryChangeListener) {
         if (this.inventoryHandlingTypeListeners == null) {
             this.inventoryHandlingTypeListeners = new ReferenceOpenHashSet<>(1);
-
+        }
+        if (this.inventoryHandlingTypeListeners.isEmpty()) {
             ((InventoryChangeTracker) this.first).listenForMajorInventoryChanges(this);
             ((InventoryChangeTracker) this.second).listenForMajorInventoryChanges(this);
         }
@@ -159,7 +176,7 @@ public class LithiumDoubleInventory extends DoubleInventory implements LithiumIn
     @Override
     public boolean handleComparatorAdded(Inventory inventory) {
         this.emitFirstComparatorAdded();
-        return this.inventoryChangeListeners.isEmpty();
+        return this.inventoryChangeListeners == null || this.inventoryChangeListeners.isEmpty();
     }
 
     @Override

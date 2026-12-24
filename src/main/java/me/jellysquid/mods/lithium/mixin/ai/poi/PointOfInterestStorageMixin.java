@@ -102,7 +102,7 @@ public abstract class PointOfInterestStorageMixin extends SerializingRegionBased
 
     /**
      * Gets the closest POI that matches the requirements.
-     * If there are several closest POIs, negative chunk coordinate first (sort by x, then z, then y)
+     * If there are several closest POIs, negative chunk coordinate first (sort by z, then x, then y)
      *
      * @reason Avoid stream-heavy code, use a faster iterator and callback-based approach
      * @author JellySquid, 2No2Name
@@ -111,7 +111,7 @@ public abstract class PointOfInterestStorageMixin extends SerializingRegionBased
     public Optional<BlockPos> getNearestPosition(Predicate<RegistryEntry<PointOfInterestType>> predicate,
                                                  Predicate<BlockPos> posPredicate, BlockPos pos, int radius,
                                                  PointOfInterestStorage.OccupationStatus status) {
-        Stream<PointOfInterest> pointOfInterestStream = this.streamOutwards(pos, radius, status, true, false, predicate, posPredicate == null ? null : poi -> posPredicate.test(poi.getPos()));
+        Stream<PointOfInterest> pointOfInterestStream = this.streamOutwards(pos, radius, status, false, false, predicate, posPredicate == null ? null : poi -> posPredicate.test(poi.getPos()));
         return pointOfInterestStream.map(PointOfInterest::getPos).findFirst();
     }
 
@@ -130,8 +130,8 @@ public abstract class PointOfInterestStorageMixin extends SerializingRegionBased
     /**
      * Get all POI in sphere around origin with given radius. Order is vanilla order
      * Vanilla order (might be undefined, but pratically):
-     * Chunk section order: Negative X first, if equal, negative Z first, if equal, negative Y first.
-     * Within the chunk section: Whatever the internal order is (we are not modifying that)
+     * Chunk section order: Negative Z first, if equal, negative X first, if equal, negative Y first.
+     * Within the chunk section: Hash set iteration order. The hash sets must not be replaced with other set types.
      *
      * @author JellySquid
      * @reason Avoid stream-heavy code, use faster filtering and fetches
@@ -149,8 +149,8 @@ public abstract class PointOfInterestStorageMixin extends SerializingRegionBased
         // Order of the POI:
         // return closest accepted POI (L2 distance). If several exist:
         // return the one with most negative Y. If several exist:
-        // return the one with most negative X. If several exist:
-        // return the one with most negative Z. If several exist: Be confused about two POIs being in the same location.
+        // return the one with most negative chunk Z. If several exist:
+        // return the one with most negative chunk X. If several exist: return the first one in the chunk section's order
 
         boolean worldBorderIsFarAway = worldBorder == null || worldBorder.getDistanceInsideBorder(origin.getX(), origin.getZ()) > radius + 3;
         Predicate<PointOfInterest> poiPredicateAfterSorting;
@@ -199,8 +199,8 @@ public abstract class PointOfInterestStorageMixin extends SerializingRegionBased
             }
         };
 
-        for (int x = minChunkX; x <= maxChunkX; x++) {
-            for (int z = minChunkZ; z <= maxChunkZ; z++) {
+        for (int z = minChunkZ; z <= maxChunkZ; z++) {
+            for (int x = minChunkX; x <= maxChunkX; x++) {
                 for (PointOfInterestSet set : storage.getInChunkColumn(x, z)) {
                     ((PointOfInterestSetExtended) set).collectMatchingPoints(predicate, status, collector);
                 }
@@ -212,7 +212,7 @@ public abstract class PointOfInterestStorageMixin extends SerializingRegionBased
 
     private Stream<PointOfInterest> streamOutwards(BlockPos origin, int radius,
                                                    PointOfInterestStorage.OccupationStatus status,
-                                                   @SuppressWarnings("SameParameterValue") boolean useSquareDistanceLimit,
+                                                   boolean useSquareDistanceLimit,
                                                    boolean preferNegativeY,
                                                    Predicate<RegistryEntry<PointOfInterestType>> typePredicate,
                                                    @Nullable Predicate<PointOfInterest> afterSortingPredicate) {

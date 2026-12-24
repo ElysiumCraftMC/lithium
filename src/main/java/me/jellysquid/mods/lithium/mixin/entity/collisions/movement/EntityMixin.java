@@ -1,5 +1,6 @@
 package me.jellysquid.mods.lithium.mixin.entity.collisions.movement;
 
+import me.jellysquid.mods.lithium.common.entity.LazyEntityCollisions;
 import me.jellysquid.mods.lithium.common.entity.LithiumEntityCollisions;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.math.Box;
@@ -11,6 +12,7 @@ import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
@@ -26,20 +28,7 @@ public class EntityMixin {
             )
     )
     private List<VoxelShape> getEntitiesLater(World world, Entity entity, Box box) {
-        return List.of();
-    }
-
-
-    @Redirect(
-            method = "adjustMovementForCollisions(Lnet/minecraft/util/math/Vec3d;)Lnet/minecraft/util/math/Vec3d;",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/entity/Entity;adjustMovementForCollisions(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/math/Vec3d;Lnet/minecraft/util/math/Box;Lnet/minecraft/world/World;Ljava/util/List;)Lnet/minecraft/util/math/Vec3d;"
-            ),
-            require = 5
-    )
-    private Vec3d adjustMovementForCollisionsGetEntitiesLater(@Nullable Entity entity, Vec3d movement, Box entityBoundingBox, World world, List<VoxelShape> collisions) {
-        return lithiumCollideMultiAxisMovement(entity, movement, entityBoundingBox, world, true, collisions);
+        return new LazyEntityCollisions(world, entity, box);
     }
 
     /**
@@ -48,15 +37,12 @@ public class EntityMixin {
      */
     @Overwrite
     public static Vec3d adjustMovementForCollisions(@Nullable Entity entity, Vec3d movement, Box entityBoundingBox, World world, List<VoxelShape> collisions) {
-        return lithiumCollideMultiAxisMovement(entity, movement, entityBoundingBox, world, false, collisions);
-    }
-
-    private static Vec3d lithiumCollideMultiAxisMovement(@Nullable Entity entity, Vec3d movement, Box entityBoundingBox, World world, boolean getEntityCollisions, List<VoxelShape> otherCollisions) {
-        //vanilla order: entities, worldborder, blocks. It is unknown whether changing this order changes the result regarding the confusing 1e-7 VoxelShape margin behavior. Not yet investigated
         double velX = movement.x;
         double velY = movement.y;
         double velZ = movement.z;
-        boolean isVerticalOnly = velX == 0 && velZ == 0;
+        //The reduced collision volume must be thicker than the epsilon that is used for matching shapes
+        boolean isVerticalOnly = velX == 0 && velZ == 0 && Math.abs(velY) > 10 * LithiumEntityCollisions.EPSILON;
+        Box vanillaMovementSpace = entityBoundingBox.stretch(movement);
         Box movementSpace;
         if (isVerticalOnly) {
             if (velY < 0) {
@@ -74,79 +60,70 @@ public class EntityMixin {
                 movementSpace = new Box(entityBoundingBox.minX, entityBoundingBox.maxY, entityBoundingBox.minZ, entityBoundingBox.maxX, entityBoundingBox.maxY + velY, entityBoundingBox.maxZ);
             }
         } else {
-            movementSpace = entityBoundingBox.stretch(movement);
+            movementSpace = vanillaMovementSpace;
         }
 
         List<VoxelShape> blockCollisions = LithiumEntityCollisions.getBlockCollisions(world, entity, movementSpace);
-        List<VoxelShape> entityWorldBorderCollisions = null;
+        VoxelShape worldBorderCollision = LithiumEntityCollisions.getWorldBorderCollision(world, entity, vanillaMovementSpace);
 
         if (velY != 0.0) {
-            velY = VoxelShapes.calculateMaxOffset(Direction.Axis.Y, entityBoundingBox, blockCollisions, velY);
+            velY = lithiumLimitMovement(Direction.Axis.Y, entityBoundingBox, velY, blockCollisions, collisions, worldBorderCollision);
+            if (isVerticalOnly && velY != 0.0 && Math.abs(velY) < LithiumEntityCollisions.EPSILON) {
+                //Vanilla clips this movement to 0 if there is any later shape, including those that are not in the reduced collision volume
+                blockCollisions = LithiumEntityCollisions.getBlockCollisions(world, entity, vanillaMovementSpace);
+                velY = lithiumLimitMovement(Direction.Axis.Y, entityBoundingBox, movement.y, blockCollisions, collisions, worldBorderCollision);
+            }
             if (velY != 0.0) {
-                if (!otherCollisions.isEmpty()) {
-                    velY = VoxelShapes.calculateMaxOffset(Direction.Axis.Y, entityBoundingBox, otherCollisions, velY);
-                }
-                if (velY != 0.0 && getEntityCollisions) {
-                    entityWorldBorderCollisions = LithiumEntityCollisions.getEntityWorldBorderCollisions(world, entity, movementSpace, entity != null);
-                    velY = VoxelShapes.calculateMaxOffset(Direction.Axis.Y, entityBoundingBox, entityWorldBorderCollisions, velY);
-                }
-                if (velY != 0.0) {
-                    entityBoundingBox = entityBoundingBox.offset(0.0, velY, 0.0);
-                }
+                entityBoundingBox = entityBoundingBox.offset(0.0, velY, 0.0);
             }
         }
         boolean velXSmallerVelZ = Math.abs(velX) < Math.abs(velZ);
         if (velXSmallerVelZ) {
-            velZ = VoxelShapes.calculateMaxOffset(Direction.Axis.Z, entityBoundingBox, blockCollisions, velZ);
+            velZ = lithiumLimitMovement(Direction.Axis.Z, entityBoundingBox, velZ, blockCollisions, collisions, worldBorderCollision);
             if (velZ != 0.0) {
-                if (!otherCollisions.isEmpty()) {
-                    velZ = VoxelShapes.calculateMaxOffset(Direction.Axis.Z, entityBoundingBox, otherCollisions, velZ);
-                }
-                if (velZ != 0.0 && getEntityCollisions) {
-                    if (entityWorldBorderCollisions == null) {
-                        entityWorldBorderCollisions = LithiumEntityCollisions.getEntityWorldBorderCollisions(world, entity, movementSpace, entity != null);
-                    }
-
-                    velZ = VoxelShapes.calculateMaxOffset(Direction.Axis.Z, entityBoundingBox, entityWorldBorderCollisions, velZ);
-                }
-                if (velZ != 0.0) {
-                    entityBoundingBox = entityBoundingBox.offset(0.0, 0.0, velZ);
-                }
+                entityBoundingBox = entityBoundingBox.offset(0.0, 0.0, velZ);
             }
         }
         if (velX != 0.0) {
-            velX = VoxelShapes.calculateMaxOffset(Direction.Axis.X, entityBoundingBox, blockCollisions, velX);
+            velX = lithiumLimitMovement(Direction.Axis.X, entityBoundingBox, velX, blockCollisions, collisions, worldBorderCollision);
             if (velX != 0.0) {
-                if (!otherCollisions.isEmpty()) {
-                    velX = VoxelShapes.calculateMaxOffset(Direction.Axis.X, entityBoundingBox, otherCollisions, velX);
-                }
-                if (velX != 0.0 && getEntityCollisions) {
-                    if (entityWorldBorderCollisions == null) {
-                        entityWorldBorderCollisions = LithiumEntityCollisions.getEntityWorldBorderCollisions(world, entity, movementSpace, entity != null);
-                    }
-
-                    velX = VoxelShapes.calculateMaxOffset(Direction.Axis.X, entityBoundingBox, entityWorldBorderCollisions, velX);
-                }
-                if (velX != 0.0) {
-                    entityBoundingBox = entityBoundingBox.offset(velX, 0.0, 0.0);
-                }
+                entityBoundingBox = entityBoundingBox.offset(velX, 0.0, 0.0);
             }
         }
         if (!velXSmallerVelZ && velZ != 0.0) {
-            velZ = VoxelShapes.calculateMaxOffset(Direction.Axis.Z, entityBoundingBox, blockCollisions, velZ);
-            if (velZ != 0.0) {
-                if (!otherCollisions.isEmpty()) {
-                    velZ = VoxelShapes.calculateMaxOffset(Direction.Axis.Z, entityBoundingBox, otherCollisions, velZ);
-                }
-                if (velZ != 0.0 && getEntityCollisions) {
-                    if (entityWorldBorderCollisions == null) {
-                        entityWorldBorderCollisions = LithiumEntityCollisions.getEntityWorldBorderCollisions(world, entity, movementSpace, entity != null);
-                    }
-
-                    velZ = VoxelShapes.calculateMaxOffset(Direction.Axis.Z, entityBoundingBox, entityWorldBorderCollisions, velZ);
-                }
-            }
+            velZ = lithiumLimitMovement(Direction.Axis.Z, entityBoundingBox, velZ, blockCollisions, collisions, worldBorderCollision);
         }
         return new Vec3d(velX, velY, velZ);
+    }
+
+    /**
+     * Vanilla order: entities, world border, blocks. {@link VoxelShapes#calculateMaxOffset(Direction.Axis, Box, Iterable, double)}
+     * clips movement smaller than 1e-7 to 0 before testing each shape, but not after testing the last shape. Therefore,
+     * the last block must be tested last. The order of the other shapes does not matter, so blocks are tested before
+     * the entities to avoid having to search for entities.
+     */
+    @Unique
+    private static double lithiumLimitMovement(Direction.Axis axis, Box box, double maxDist, List<VoxelShape> blockCollisions, List<VoxelShape> entityCollisions, @Nullable VoxelShape worldBorderCollision) {
+        int lastBlock = blockCollisions.size() - 1;
+        for (int i = 0; i < lastBlock; i++) {
+            maxDist = blockCollisions.get(i).calculateMaxDistance(axis, box, maxDist);
+        }
+        if (lastBlock >= 0) {
+            //If the last block completely prevents the movement, the entities and the world border do not matter
+            if (Math.abs(maxDist) < LithiumEntityCollisions.EPSILON || blockCollisions.get(lastBlock).calculateMaxDistance(axis, box, maxDist) == 0.0) {
+                return 0.0;
+            }
+        }
+
+        if (!entityCollisions.isEmpty()) {
+            maxDist = VoxelShapes.calculateMaxOffset(axis, box, entityCollisions, maxDist);
+        }
+        if (worldBorderCollision != null) {
+            maxDist = worldBorderCollision.calculateMaxDistance(axis, box, maxDist);
+        }
+        if (lastBlock >= 0) {
+            maxDist = blockCollisions.get(lastBlock).calculateMaxDistance(axis, box, maxDist);
+        }
+        return maxDist;
     }
 }

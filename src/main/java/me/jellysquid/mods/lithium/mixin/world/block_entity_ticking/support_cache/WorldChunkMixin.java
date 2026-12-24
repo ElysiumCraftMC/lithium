@@ -37,7 +37,15 @@ public abstract class WorldChunkMixin {
             )
     )
     private BlockEntity createBlockEntityWithCachedStateFix(BlockEntityProvider blockEntityProvider, BlockPos pos, BlockState state) {
-        return blockEntityProvider.createBlockEntity(pos, this.getBlockState(pos));
+        //Modded BlockEntityProvider objects are not always the same as state.getBlock(), use their object if it is valid.
+        BlockState blockState = this.getBlockState(pos);
+        if (state == blockState) {
+            return blockEntityProvider.createBlockEntity(pos, state);
+        } else if (blockState.hasBlockEntity()) {
+            return ((BlockEntityProvider) blockState.getBlock()).createBlockEntity(pos, blockState);
+        } else {
+            return null;
+        }
     }
 
     @Inject(

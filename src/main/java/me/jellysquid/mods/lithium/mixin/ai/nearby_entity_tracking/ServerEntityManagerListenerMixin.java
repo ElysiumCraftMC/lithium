@@ -1,6 +1,5 @@
 package me.jellysquid.mods.lithium.mixin.ai.nearby_entity_tracking;
 
-import me.jellysquid.mods.lithium.common.entity.nearby_tracker.NearbyEntityListenerMulti;
 import me.jellysquid.mods.lithium.common.entity.nearby_tracker.NearbyEntityListenerProvider;
 import net.minecraft.entity.Entity;
 import net.minecraft.server.world.ServerEntityManager;
@@ -41,16 +40,12 @@ public class ServerEntityManagerListenerMixin<T extends EntityLike> {
             locals = LocalCapture.CAPTURE_FAILHARD
     )
     private void onAddEntity(CallbackInfo ci, BlockPos blockPos, long newPos, EntityTrackingStatus entityTrackingStatus, EntityTrackingSection<T> entityTrackingSection) {
-        NearbyEntityListenerMulti listener = ((NearbyEntityListenerProvider) this.entity).getListener();
-        if (listener != null)
-        {
-            //noinspection unchecked
-            listener.forEachChunkInRangeChange(
-                    ((ServerEntityManagerAccessor<T>) this.manager).getCache(),
-                    ChunkSectionPos.from(this.sectionPos),
-                    ChunkSectionPos.from(newPos)
-            );
-        }
+        //noinspection unchecked
+        ((NearbyEntityListenerProvider) this.entity).updateListenerRegistration(
+                ((ServerEntityManagerAccessor<T>) this.manager).getCache(),
+                ChunkSectionPos.from(this.sectionPos),
+                ChunkSectionPos.from(newPos)
+        );
     }
 
     @Inject(
@@ -60,14 +55,11 @@ public class ServerEntityManagerListenerMixin<T extends EntityLike> {
             )
     )
     private void onRemoveEntity(Entity.RemovalReason reason, CallbackInfo ci) {
-        NearbyEntityListenerMulti listener = ((NearbyEntityListenerProvider) this.entity).getListener();
-        if (listener != null) {
-            //noinspection unchecked
-            listener.forEachChunkInRangeChange(
-                    ((ServerEntityManagerAccessor<T>) this.manager).getCache(),
-                    ChunkSectionPos.from(this.sectionPos),
-                    null
-            );
-        }
+        //noinspection unchecked
+        ((NearbyEntityListenerProvider) this.entity).updateListenerRegistration(
+                ((ServerEntityManagerAccessor<T>) this.manager).getCache(),
+                ChunkSectionPos.from(this.sectionPos),
+                null
+        );
     }
 }

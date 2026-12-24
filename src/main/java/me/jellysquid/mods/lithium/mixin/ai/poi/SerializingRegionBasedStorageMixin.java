@@ -154,7 +154,18 @@ public abstract class SerializingRegionBasedStorageMixin<R> implements RegionBas
         };
     }
 
-    private BitSet getNonEmptyPOISections(int chunkX, int chunkZ) {
+    @Override
+    public int getSectionYFromIndex(int sectionYIndex) {
+        return Pos.SectionYCoord.fromSectionIndex(this.world, sectionYIndex);
+    }
+
+    @Override
+    public Optional<R> getLoadedElement(long sectionPos) {
+        return this.loadedElements.get(sectionPos);
+    }
+
+    @Override
+    public BitSet getNonEmptyPOISections(int chunkX, int chunkZ) {
         long pos = ChunkPos.toLong(chunkX, chunkZ);
 
         BitSet flags = this.getNonEmptySections(pos, false);

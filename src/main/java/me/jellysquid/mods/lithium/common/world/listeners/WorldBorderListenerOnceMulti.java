@@ -48,12 +48,13 @@ public class WorldBorderListenerOnceMulti implements WorldBorderListener {
         this.delegate.clear();
     }
 
+    //The following events do not affect the shape of the border. The listeners are not invalidated by them, so they must stay registered.
+
     @Override
     public void onWarningTimeChanged(WorldBorder border, int warningTime) {
         for (WorldBorderListenerOnce listener : this.delegate.keySet()) {
             listener.onWarningTimeChanged(border, warningTime);
         }
-        this.delegate.clear();
     }
 
     @Override
@@ -61,7 +62,6 @@ public class WorldBorderListenerOnceMulti implements WorldBorderListener {
         for (WorldBorderListenerOnce listener : this.delegate.keySet()) {
             listener.onWarningBlocksChanged(border, warningBlockDistance);
         }
-        this.delegate.clear();
     }
 
     @Override
@@ -69,7 +69,6 @@ public class WorldBorderListenerOnceMulti implements WorldBorderListener {
         for (WorldBorderListenerOnce listener : this.delegate.keySet()) {
             listener.onDamagePerBlockChanged(border, damagePerBlock);
         }
-        this.delegate.clear();
     }
 
     @Override
@@ -77,6 +76,5 @@ public class WorldBorderListenerOnceMulti implements WorldBorderListener {
         for (WorldBorderListenerOnce listener : this.delegate.keySet()) {
             listener.onSafeZoneChanged(border, safeZoneRadius);
         }
-        this.delegate.clear();
     }
 }

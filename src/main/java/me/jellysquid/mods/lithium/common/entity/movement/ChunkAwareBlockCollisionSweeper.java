@@ -15,11 +15,11 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.shape.VoxelShape;
 import net.minecraft.util.shape.VoxelShapes;
-import net.minecraft.world.CollisionView;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.ChunkSection;
 import net.minecraft.world.chunk.ChunkStatus;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -70,7 +70,7 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<VoxelShape
     private Chunk cachedChunk;
     private ChunkSection cachedChunkSection;
 
-    public ChunkAwareBlockCollisionSweeper(World world, Entity entity, Box box) {
+    public ChunkAwareBlockCollisionSweeper(World world, @Nullable Entity entity, Box box) {
         this.box = box;
         this.shape = VoxelShapes.cuboid(box);
         this.context = entity == null ? ShapeContext.absent() : ShapeContext.of(entity);
@@ -112,27 +112,26 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<VoxelShape
                     this.chunkYIndex++;
                     this.cachedChunkSection = this.cachedChunk.getSectionArray()[this.chunkYIndex];
                 } else {
-                    this.chunkYIndex = MathHelper.clamp(
-                            Pos.SectionYIndex.fromBlockCoord(this.world, expandMin(this.minY)),
-                            Pos.SectionYIndex.getMinYSectionIndex(this.world),
-                            Pos.SectionYIndex.getMaxYSectionIndexInclusive(this.world)
-                    );
-
                     if (this.chunkX < Pos.ChunkCoord.fromBlockCoord(expandMax(this.maxX))) {
                         //first initialization takes this branch
                         this.chunkX++;
                     } else {
-                        this.chunkX = Pos.ChunkCoord.fromBlockCoord(expandMin(this.minX));
-
                         if (this.chunkZ < Pos.ChunkCoord.fromBlockCoord(expandMax(this.maxZ))) {
+                            this.chunkX = Pos.ChunkCoord.fromBlockCoord(expandMin(this.minX));
                             this.chunkZ++;
                         } else {
+                            //Important: No field may be modified before reaching this, so that further calls keep returning false
                             return false; //no more sections to iterate
                         }
                     }
                     //Casting to Chunk is not checked, together with other mods this could cause a ClassCastException
                     this.cachedChunk = this.world.getChunk(this.chunkX, this.chunkZ, ChunkStatus.FULL, false);
                     if (this.cachedChunk != null) {
+                        this.chunkYIndex = MathHelper.clamp(
+                                Pos.SectionYIndex.fromBlockCoord(this.world, expandMin(this.minY)),
+                                Pos.SectionYIndex.getMinYSectionIndex(this.world),
+                                Pos.SectionYIndex.getMaxYSectionIndexInclusive(this.world)
+                        );
                         this.cachedChunkSection = this.cachedChunk.getSectionArray()[this.chunkYIndex];
                     }
                 }
@@ -255,7 +254,7 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<VoxelShape
      *
      * @return A {@link VoxelShape} which contains the shape representing that which was collided with, otherwise null
      */
-    private static VoxelShape getCollidedShape(Box entityBox, VoxelShape entityShape, VoxelShape shape, int x, int y, int z) {
+    public static @Nullable VoxelShape getCollidedShape(Box entityBox, VoxelShape entityShape, VoxelShape shape, int x, int y, int z) {
         if (shape == VoxelShapes.fullCube()) {
             return entityBox.intersects(x, y, z, x + 1.0, y + 1.0, z + 1.0) ? shape.offset(x, y, z) : null;
         }
@@ -291,7 +290,7 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<VoxelShape
     private static boolean hasChunkSectionOversizedBlocks(Chunk chunk, int chunkY) {
         if (BlockStateFlags.ENABLED) {
             ChunkSection section = chunk.getSectionArray()[chunkY];
-            return section != null && ((BlockCountingSection) section).anyMatch(BlockStateFlags.OVERSIZED_SHAPE, true);
+            return section != null && ((BlockCountingSection) section).mayContainAny(BlockStateFlags.OVERSIZED_SHAPE);
         }
         return true; //like vanilla, assume that a chunk section has oversized blocks, when the section mixin isn't loaded
     }

@@ -11,4 +11,9 @@ import java.util.function.Predicate;
 public interface PointOfInterestSetExtended {
     void collectMatchingPoints(Predicate<RegistryEntry<PointOfInterestType>> type, PointOfInterestStorage.OccupationStatus status,
                                Consumer<PointOfInterest> consumer);
+
+    /**
+     * @return whether the set contains any points of interest with a matching type, regardless of their occupation status
+     */
+    boolean hasMatchingType(Predicate<RegistryEntry<PointOfInterestType>> type);
 }

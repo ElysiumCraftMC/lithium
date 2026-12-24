@@ -35,6 +35,10 @@ other entities are nearby, they will instead be notified only occasionally when 
 their range.
   
   
+### `mixin.ai.non_poi_block_search`
+(default: `true`)  
+Optimizes searches for blocks that are not points of interest, by skipping chunk sections that do not contain the searched blocks  
+  
 ### `mixin.ai.pathing`
 (default: `true`)  
 A faster code path is used for determining what kind of path-finding node type is associated with a
@@ -60,6 +64,18 @@ Mob Tasks which search for POIs use the optimized POI search
 (default: `true`)  
 Avoids unnecessary raid bar updates and optimizes expensive leader banner operations  
   
+### `mixin.ai.sensor`
+(default: `true`)  
+Various AI sensor optimizations  
+  
+### `mixin.ai.sensor.replace_streams`
+(default: `true`)  
+Replace Stream code of AI sensors with more traditional iteration  
+  
+### `mixin.ai.sensor.replace_streams.tempting`
+(default: `true`)  
+Replace Stream code of tempting sensor player search with more traditional iteration  
+  
 ### `mixin.ai.sensor.secondary_poi`
 (default: `true`)  
 Avoid unnecessary secondary POI searches of non-farmer villagers  
@@ -79,6 +95,34 @@ Keep track of AI memory changes to skip checking AI task memory prerequisites
 ### `mixin.ai.task.replace_streams`
 (default: `true`)  
 Replace Stream code of AI tasks with more traditional iteration.  
+  
+### `mixin.ai.task.run`
+(default: `true`)  
+Various optimizations inside AI tasks  
+  
+### `mixin.ai.task.run.long_jump_weighted_choice`
+(default: `true`)  
+Speed up the weighted random choice of long jump target positions.  
+  
+### `mixin.ai.useless_behaviors`
+(default: `true`)  
+Skip AI behaviors that never have an effect  
+  
+### `mixin.ai.useless_behaviors.nitwit_job_search`
+(default: `true`)  
+Skip the job site search of nitwits and other villagers that cannot acquire a job site  
+  
+### `mixin.ai.useless_sensors`
+(default: `true`)  
+Skip the calculations of brain sensors whose results are never used.  
+  
+### `mixin.ai.useless_sensors.baby_specific_sensors`
+(default: `true`)  
+Skip the search for adults to follow and babies to play with for entities that are not babies, as they never use the results.  
+  
+### `mixin.ai.useless_sensors.goat_item_sensor`
+(default: `true`)  
+Skip the item search of goats, as they never use the result.  
   
 ### `mixin.alloc`
 (default: `true`)  
@@ -144,6 +188,14 @@ Optimizations related to blocks
 (default: `true`)  
 BlockStates store their FluidState directly and whether they are empty  
   
+### `mixin.block.fluid`
+(default: `true`)  
+Fluid optimizations  
+  
+### `mixin.block.fluid.flow`
+(default: `true`)  
+Faster search for the directions a fluid flows to  
+  
 ### `mixin.block.hopper`
 (default: `true`)  
 Reduces hopper lag using caching, notification systems and BlockEntity sleeping  
@@ -165,6 +217,10 @@ Moving blocks and retracting pistons avoid calculating their VoxelShapes by reus
 ### `mixin.block.redstone_wire`
 (default: `true`)  
 Redstone wire power calculations avoid duplicate block accesses  
+  
+### `mixin.block_pattern_matching`
+(default: `true`)  
+Fast-path exit end portal search by counting nearby bedrock blocks. Reduces lag when placing the last end crystal when respawning the ender dragon.  
   
 ### `mixin.cached_hashcode`
 (default: `true`)  
@@ -311,6 +367,12 @@ Hopper minecarts search for item entities faster by combining multiple item enti
 (default: `true`)  
 Block updates skip notifying mobs that won't react to the block update anyways  
   
+### `mixin.entity.projectile_projectile_collisions`
+(default: `true`)  
+Projectiles only search for entities that can be hit by projectiles. This avoids lag with many projectiles close to each other, as most projectiles cannot hit each other.  
+Requirements:
+- `mixin.chunk.entity_class_groups=true`  
+  
 ### `mixin.entity.replace_entitytype_predicates`
 (default: `true`)  
 Accesses entities of the correct type directly instead of accessing all nearby entities and filtering them afterwards  
@@ -323,12 +385,16 @@ Skips repeated checks whether the equipment of an entity changed. Instead equipm
 (default: `true`)  
 Skip searching for fire sources in the burn time countdown logic when they are not on fire and the result does not make a difference.  
   
+### `mixin.entity.sprinting_particles`
+(default: `true`)  
+Skips trying to create sprinting particles for all entities on the server side.  
+  
 ### `mixin.gen`
 (default: `true`)  
 Various world generation optimizations  
   
 ### `mixin.gen.cached_generator_settings`
-(default: `false`)  
+(default: `true`)  
 World generator settings cache the sea level  
   
 ### `mixin.gen.chunk_region`
@@ -435,6 +501,10 @@ Various world related optimizations
 (default: `true`)  
 Various BlockEntity ticking optimizations  
   
+### `mixin.world.block_entity_ticking.chunk_tickable`
+(default: `true`)  
+Speed up checking whether a chunk ticks block entities during block entity ticking.  
+  
 ### `mixin.world.block_entity_ticking.sleeping`
 (default: `true`)  
 Allows BlockEntities to sleep, meaning they are no longer ticked until woken up, e.g. by updates to their inventory or block state  
@@ -454,6 +524,14 @@ BlockEntity sleeping for inactive furnaces
 ### `mixin.world.block_entity_ticking.sleeping.hopper`
 (default: `true`)  
 BlockEntity sleeping for locked hoppers  
+  
+### `mixin.world.block_entity_ticking.sleeping.sculk_catalyst`
+(default: `true`)  
+BlockEntity sleeping for sculk catalysts without spreading sculk charges  
+  
+### `mixin.world.block_entity_ticking.sleeping.sculk_sensor_shrieker`
+(default: `true`)  
+BlockEntity sleeping for sculk sensors and sculk shriekers that are not waiting for a vibration to arrive  
   
 ### `mixin.world.block_entity_ticking.sleeping.shulker_box`
 (default: `true`)  
@@ -483,7 +561,23 @@ The four vanilla heightmaps are updated using a combined block search instead of
   
 ### `mixin.world.explosions`
 (default: `true`)  
-Various improvements to explosions, e.g. not accessing blocks along an explosion ray multiple times  
+Various improvements to explosions.  
+  
+### `mixin.world.explosions.block_raycast`
+(default: `true`)  
+Various improvements to explosion block damage, e.g. not accessing blocks along an explosion ray multiple times  
+  
+### `mixin.world.explosions.entity_raycast`
+(default: `true`)  
+Optimize explosion entity exposure calculation by lowering the number of block accesses, reducing allocations and caching block collision boxes.  
+  
+### `mixin.world.game_events`
+(default: `true`)  
+Various improvements to game events  
+  
+### `mixin.world.game_events.dispatch`
+(default: `true`)  
+Skips searching for game event listeners (e.g. sculk sensors, allays, wardens) in chunks and chunk sections without any listeners  
   
 ### `mixin.world.inline_block_access`
 (default: `true`)  
@@ -496,6 +590,10 @@ Reduces indirection by inlining world height access methods
 ### `mixin.world.player_chunk_tick`
 (default: `true`)  
 Batches sending chunks to player together by replacing the corresponding code  
+  
+### `mixin.world.raycast`
+(default: `true`)  
+Speeds up raycasts with faster block accesses and by skipping the fluid handling of raycasts that ignore fluids.  
   
 ### `mixin.world.temperature_cache`
 (default: `true`)  

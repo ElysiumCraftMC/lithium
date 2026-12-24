@@ -61,50 +61,52 @@ public abstract class PalettedContainerMixin<T> {
     @Overwrite
     public PalettedContainer.Serialized<T> serialize(IndexedIterable<T> idList, PalettedContainer.PaletteProvider provider) {
         this.lock();
+        try {
+            // The palette that will be serialized
+            LithiumHashPalette<T> hashPalette = null;
+            Optional<LongStream> data = Optional.empty();
+            List<T> elements = null;
 
-        // The palette that will be serialized
-        LithiumHashPalette<T> hashPalette = null;
-        Optional<LongStream> data = Optional.empty();
-        List<T> elements = null;
+            final Palette<T> palette = this.data.palette();
+            final PaletteStorage storage = this.data.storage();
+            if (storage instanceof EmptyPaletteStorage || palette.getSize() == 1) {
+                // If the palette only contains one entry, don't attempt to repack it.
+                elements = List.of(palette.get(0));
+            } else if (palette instanceof LithiumHashPalette<T> lithiumHashPalette) {
+                hashPalette = lithiumHashPalette;
+            }
 
-        final Palette<T> palette = this.data.palette();
-        final PaletteStorage storage = this.data.storage();
-        if (storage instanceof EmptyPaletteStorage || palette.getSize() == 1) {
-            // If the palette only contains one entry, don't attempt to repack it.
-            elements = List.of(palette.get(0));
-        } else if (palette instanceof LithiumHashPalette<T> lithiumHashPalette) {
-            hashPalette = lithiumHashPalette;
-        }
+            if (elements == null) {
+                LithiumHashPalette<T> compactedPalette = new LithiumHashPalette<>(idList, storage.getElementBits(), this.dummyListener);
+                short[] array = this.getOrCreate(provider.getContainerSize());
 
-        if (elements == null) {
-            LithiumHashPalette<T> compactedPalette = new LithiumHashPalette<>(idList, storage.getElementBits(), this.dummyListener);
-            short[] array = this.getOrCreate(provider.getContainerSize());
+                ((CompactingPackedIntegerArray) storage).compact(this.data.palette(), compactedPalette, array);
 
-            ((CompactingPackedIntegerArray) storage).compact(this.data.palette(), compactedPalette, array);
+                // If the palette didn't change during compaction, do a simple copy of the data array
+                if (hashPalette != null && hashPalette.getSize() == compactedPalette.getSize() && storage.getElementBits() == provider.getBits(idList, hashPalette.getSize())) { // paletteSize can de-sync from palette - see https://github.com/CaffeineMC/lithium-fabric/issues/279
+                    data = this.asOptional(storage.getData().clone());
+                    elements = hashPalette.getElements();
+                } else {
+                    int bits = provider.getBits(idList, compactedPalette.getSize());
+                    if (bits != 0) {
+                        // Re-pack the integer array as the palette has changed size
+                        PackedIntegerArray copy = new PackedIntegerArray(bits, array.length);
+                        for (int i = 0; i < array.length; ++i) {
+                            copy.set(i, array[i]);
+                        }
 
-            // If the palette didn't change during compaction, do a simple copy of the data array
-            if (hashPalette != null && hashPalette.getSize() == compactedPalette.getSize() && storage.getElementBits() == provider.getBits(idList, hashPalette.getSize())) { // paletteSize can de-sync from palette - see https://github.com/CaffeineMC/lithium-fabric/issues/279
-                data = this.asOptional(storage.getData().clone());
-                elements = hashPalette.getElements();
-            } else {
-                int bits = provider.getBits(idList, compactedPalette.getSize());
-                if (bits != 0) {
-                    // Re-pack the integer array as the palette has changed size
-                    PackedIntegerArray copy = new PackedIntegerArray(bits, array.length);
-                    for (int i = 0; i < array.length; ++i) {
-                        copy.set(i, array[i]);
+                        // We don't need to clone the data array as we are the sole owner of it
+                        data = this.asOptional(copy.getData());
                     }
 
-                    // We don't need to clone the data array as we are the sole owner of it
-                    data = this.asOptional(copy.getData());
+                    elements = compactedPalette.getElements();
                 }
-
-                elements = compactedPalette.getElements();
             }
-        }
 
-        this.unlock();
-        return new PalettedContainer.Serialized<>(elements, data);
+            return new PalettedContainer.Serialized<>(elements, data);
+        } finally {
+            this.unlock();
+        }
     }
 
     private Optional<LongStream> asOptional(long[] data) {

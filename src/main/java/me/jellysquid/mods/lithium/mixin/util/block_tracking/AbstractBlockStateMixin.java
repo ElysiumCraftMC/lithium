@@ -6,12 +6,15 @@ import me.jellysquid.mods.lithium.common.block.TrackedBlockStatePredicate;
 import net.minecraft.block.AbstractBlock;
 import net.minecraft.block.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(AbstractBlock.AbstractBlockState.class)
+//Higher priority value than ai.pathing.AbstractBlockStateMixin, because the flags depend on its cached path node types
+@Mixin(value = AbstractBlock.AbstractBlockState.class, priority = 1010)
 public class AbstractBlockStateMixin implements BlockStateFlagHolder {
+    @Unique
     private int flags;
 
     @Inject(method = "initShapeCache", at = @At("RETURN"))

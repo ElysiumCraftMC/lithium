@@ -45,6 +45,14 @@ sourceSets {
             runtimeClasspath += api.output
         }
     }
+
+    // End-to-end tests. They do not depend on Lithium, so they can also be used to check vanilla behavior.
+    e2e {
+        java {
+            compileClasspath += main.compileClasspath
+            runtimeClasspath += main.runtimeClasspath + main.output
+        }
+    }
 }
 
 repositories {
@@ -56,6 +64,10 @@ repositories {
 }
 
 loom {
+    // Adding one source set disables the automatic setup of the others
+    mixin.add(sourceSets.main, "mixins.lithium.refmap.json")
+    mixin.add(sourceSets.e2e, "mixins.lithium-e2e.refmap.json")
+
     runs {
         testmodServer {
             runDir("testserver");
@@ -67,6 +79,12 @@ loom {
             runDir("testserver");
             inherit testmodServer
             vmArg "-Dfabric.autoTest"
+        }
+        e2eServer {
+            runDir("build/e2e/server");
+            server()
+            ideConfigGenerated project.rootProject == project
+            source sourceSets.e2e
         }
     }
 }
@@ -90,6 +108,13 @@ dependencies {
     }
 
     compileOnly 'net.caffeinemc:mixin-config-plugin:1.0-SNAPSHOT'
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.9.2'
+}
+
+test {
+    useJUnitPlatform()
+    workingDir = temporaryDir
 }
 
 createMixinConfig {
@@ -146,6 +171,42 @@ task remapApiJar(type: RemapJarTask) {
 }
 
 prepareRemapApiJar.dependsOn(apiJar)
+
+task e2eJar(type: Jar) {
+    classifier "e2e-dev"
+
+    from sourceSets.e2e.output
+    exclude "me/jellysquid/mods/lithium/api/**"
+}
+
+task remapE2eJar(type: RemapJarTask) {
+    classifier "e2e"
+
+    input = e2eJar.archiveFile.get().asFile
+    addNestedDependencies = false
+}
+
+prepareRemapE2eJar.dependsOn(e2eJar)
+
+// Runs the end-to-end tests in a new flat world
+task prepareE2eServer {
+    doLast {
+        def dir = file("build/e2e/server")
+        delete dir
+        dir.mkdirs()
+        new File(dir, "eula.txt").text = "eula=true\n"
+        new File(dir, "server.properties").text = "online-mode=false\nlevel-type=flat\ngenerate-structures=false\nserver-port=0\nmax-tick-time=-1\nsync-chunk-writes=false\n"
+    }
+}
+
+afterEvaluate {
+    runE2eServer.dependsOn prepareE2eServer
+    runE2eServer.doLast {
+        if (!file("build/e2e/server/e2e-passed").exists()) {
+            throw new GradleException("The server stopped before all end-to-end tests passed, see build/e2e/server/logs/latest.log")
+        }
+    }
+}
 
 publishing {
     publications {
