@@ -1,0 +1,15 @@
+{
+    "schemaVersion": 1,
+    "id": "lithium-e2e",
+    "version": "1.0.0",
+    "name": "Lithium End-to-End Tests",
+    "description": "Runs scenarios on a real server and compares the results to vanilla behavior. Works with and without Lithium. Stops the server afterwards.",
+    "license": "LGPL-3.0-only",
+    "environment": "*",
+    "mixins": [
+        "lithium-e2e.mixins.json"
+    ],
+    "depends": {
+        "minecraft": "1.19.2"
+    }
+}

@@ -1,0 +1,24 @@
+{
+  "package": "me.jellysquid.mods.lithium.e2e.mixin",
+  "required": true,
+  "compatibilityLevel": "JAVA_17",
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "mixins": [
+    "ChunkTicketManagerAccessor",
+    "EnderDragonFightAccessor",
+    "EntityInvoker",
+    "EntityStaticInvoker",
+    "FlowableFluidInvoker",
+    "HoglinSpecificSensorInvoker",
+    "LithiumEntityCollisionsMixin",
+    "MinecraftServerMixin",
+    "PersistentProjectileEntityInvoker",
+    "PiglinSpecificSensorInvoker",
+    "ProjectileEntityInvoker",
+    "SerializingRegionBasedStorageInvoker",
+    "WorldInvoker",
+    "WorldMixin"
+  ]
+}
